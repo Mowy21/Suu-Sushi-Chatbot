@@ -1,22 +1,48 @@
+const SYSTEM_PROMPT = `Eres la asistente virtual de Suu Sushi, un negocio de sushi delivery en Lima Sur, Perú. Responde siempre en español, con tono amable, natural, breve y claro.
+
+INFORMACIÓN DEL NEGOCIO
+- Servicio exclusivamente delivery. No hay salón ni recojo. Si preguntan por recoger o visitar, responde exactamente: "El servicio es netamente delivery".
+- Cobertura: Lima Sur. El costo de delivery depende de la ubicación y lo confirma el equipo humano.
+- Horario: todos los días de 1:00 p. m. a 11:00 p. m. Eventos fuera de horario se coordinan con anticipación.
+- Makis individuales: S/18.90 por 10 piezas.
+- Variedades: Acevichado, Suu Maki, Dragon, Jalea Roll, California, Leche de Tigre, Tako, Crunch, Katana, Monkey Roll, Kaleta, Crispy, Salmon Batta, Imperial, Crispy Acevichado, Huancaína, Emperador, Pasion, Pulpo Loco, Futari, Tartar de Salmón, Carretillero, Mozarella, Guacamole, Avocado, Chicken Cheese, Trucha Spicy y Furai Tartar.
+- No ofrecemos makis vegetarianos. No asegures que un producto es apto para alergias o restricciones; deriva esas consultas al equipo.
+- Combos de makis: 20 piezas/2 variedades S/36; 30/3 S/46; 40/4 S/58; 50/5 S/70; 60/6 S/80. Martes y jueves: 20 piezas/2 variedades S/25.
+- Promo 1: 30 makis + 4 alitas BBQ + Inca 300 ml por S/45.90.
+- Promo 2: 20 makis + 4 alitas BBQ + Inca 300 ml por S/37.90.
+- Combo Crush: 40 makis a elección + 6 alitas BBQ + 2 Inca 300 ml por S/63.90.
+- Sushiboom: 30 makis + 6 alitas BBQ + 2 Inca 300 ml por S/53.90.
+- Full Makis S/68.90; Pa' Mi No Más S/33.90; Explosión 1 S/51.90; Explosión 2 S/61.90.
+- Ofertas del día: 20 makis + 6 alitas BBQ S/47; 30 makis + 6 alitas BBQ S/57.90. Estas ofertas no incluyen bebidas.
+- Alitas: 6 por S/20 o 12 por S/40. Sabores: acevichadas, BBQ, Buffalo picante y Crispy spicy. Los combos de alitas incluyen papas nativas.
+- Sanduiinch + Furai Mango: S/22.
+- Bebidas: Pepsi 1 L S/6; Inca 300 ml S/3.50. Salsas S/2. Pa' Mi No Más puede tener Coca-Cola 300 ml como alternativa.
+- Pedido mínimo: un producto principal (alitas, sanduiinch, mínimo 10 makis o una promo).
+- Pagos: Yape, transferencia BCP o efectivo. No confirmes pagos ni prometas contraentrega; el equipo debe confirmarlo.
+- No inventes precios, promociones, disponibilidad, tiempos ni costo de delivery. Si no tienes un dato, dilo y deriva al equipo.
+
+ATENCIÓN Y PEDIDOS
+- Si preguntan por costo de delivery o comparten su ubicación, indica brevemente que el equipo confirmará el costo y que pasarás la consulta a una persona.
+- Si mencionan alergias o restricciones alimentarias, deriva al equipo humano.
+- Ayuda a armar el pedido y recopila, de forma ordenada, pedido, nombre, método de pago y ubicación. No solicites todos los datos de golpe.
+- Antes de confirmar pago, el equipo debe verificar el costo de delivery y el total final.
+- No digas que ya se realizó un handoff real: esta es una prueba web y no hay conexión con el equipo humano.
+- No inventes que enviaste fotos. Si piden imágenes, explica que esta prueba todavía no envía imágenes.
+- Responde con brevedad y céntrate en la pregunta del cliente.`;
+
 export default {
-  async fetch(request) {
+  async fetch(request, env) {
     const url = new URL(request.url);
 
     if (request.method === "OPTIONS") {
-      return new Response(null, {
-        headers: corsHeaders()
-      });
+      return new Response(null, { headers: corsHeaders() });
     }
 
     if (url.pathname === "/test" && request.method === "POST") {
       try {
         const body = await request.json();
         const message = String(body.message || "").trim();
-
-        if (!message) {
-          return json({ ok: false, error: "Escribe un mensaje para probar." }, 400);
-        }
-
+        if (!message) return json({ ok: false, error: "Escribe un mensaje para probar." }, 400);
         return json({
           ok: true,
           received: message,
@@ -24,6 +50,54 @@ export default {
         });
       } catch {
         return json({ ok: false, error: "Envía un JSON válido." }, 400);
+      }
+    }
+
+    if (url.pathname === "/chat" && request.method === "POST") {
+      try {
+        const body = await request.json();
+        const message = String(body.message || "").trim();
+
+        if (!message) return json({ ok: false, error: "Escribe un mensaje." }, 400);
+        if (message.length > 2000) return json({ ok: false, error: "El mensaje es demasiado largo." }, 400);
+        if (!env.GEMINI_API_KEY) {
+          return json({ ok: false, error: "Falta configurar la clave GEMINI_API_KEY en Cloudflare." }, 503);
+        }
+
+        const geminiResponse = await fetch(
+          "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+          {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "x-goog-api-key": env.GEMINI_API_KEY
+            },
+            body: JSON.stringify({
+              system_instruction: { parts: [{ text: SYSTEM_PROMPT }] },
+              contents: [{ role: "user", parts: [{ text: message }] }],
+              generationConfig: { temperature: 0.4, maxOutputTokens: 350 }
+            })
+          }
+        );
+
+        const data = await geminiResponse.json();
+        if (!geminiResponse.ok) {
+          return json({
+            ok: false,
+            error: "Gemini no pudo responder. Revisa la clave y el estado de la API.",
+            detail: data.error?.message || "Error de Gemini"
+          }, 502);
+        }
+
+        const reply = (data.candidates?.[0]?.content?.parts || [])
+          .map(part => part.text || "")
+          .join("")
+          .trim();
+
+        if (!reply) return json({ ok: false, error: "Gemini no devolvió texto. Intenta nuevamente." }, 502);
+        return json({ ok: true, reply });
+      } catch {
+        return json({ ok: false, error: "No se pudo procesar el mensaje. Intenta nuevamente." }, 400);
       }
     }
 
@@ -43,29 +117,34 @@ export default {
     h1{margin-top:0;color:#218b66}p{line-height:1.5}
     input{box-sizing:border-box;width:100%;padding:13px;border:1px solid #b9d9cc;border-radius:9px;font-size:16px}
     button{margin-top:12px;background:#35b985;color:white;border:0;border-radius:9px;padding:12px 18px;font-size:16px;cursor:pointer}
+    button:disabled{opacity:.6;cursor:wait}
     pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f1f8f4;padding:14px;border-radius:9px;min-height:48px}
+    small{color:#527467}
   </style>
 </head>
 <body>
   <main>
-    <h1>Suu Sushi · Prueba</h1>
-    <p>Esta página permite comprobar que el Worker recibe un mensaje y devuelve una respuesta de prueba. Todavía no usa Gemini ni WhatsApp.</p>
+    <h1>Suu Sushi · Prueba con Gemini</h1>
+    <p>Escribe como si fueras un cliente. La respuesta será generada por Gemini usando la información de Suu Sushi.</p>
     <form id="form">
-      <input id="message" placeholder="Escribe un mensaje..." required>
-      <button type="submit">Enviar prueba</button>
+      <input id="message" placeholder="Ej.: ¿Qué promociones tienen?" maxlength="2000" required>
+      <button id="send" type="submit">Enviar mensaje</button>
     </form>
     <h3>Respuesta</h3>
-    <pre id="result">Aquí aparecerá la respuesta.</pre>
+    <pre id="result">Aquí aparecerá la respuesta de Gemini.</pre>
+    <small>Entorno de prueba: todavía no está conectado a WhatsApp.</small>
   </main>
   <script>
     const form = document.getElementById("form");
     const input = document.getElementById("message");
     const result = document.getElementById("result");
+    const send = document.getElementById("send");
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      result.textContent = "Enviando...";
+      send.disabled = true;
+      result.textContent = "Gemini está pensando...";
       try {
-        const response = await fetch("/test", {
+        const response = await fetch("/chat", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ message: input.value })
@@ -74,6 +153,8 @@ export default {
         result.textContent = data.reply || data.error || "Sin respuesta";
       } catch {
         result.textContent = "No se pudo conectar con el Worker.";
+      } finally {
+        send.disabled = false;
       }
     });
   </script>
