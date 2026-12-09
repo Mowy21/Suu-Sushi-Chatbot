@@ -74,7 +74,13 @@ export default {
             },
             body: JSON.stringify({
               system_instruction: { parts: [{ text: SYSTEM_PROMPT }] },
-              contents: [{ role: "user", parts: [{ text: message }] }],
+              contents: [
+                ...(Array.isArray(body.history) ? body.history : [])
+                  .filter(item => item && ["user", "model"].includes(item.role) && typeof item.text === "string")
+                  .slice(-12)
+                  .map(item => ({ role: item.role, parts: [{ text: item.text.slice(0, 2000) }] })),
+                { role: "user", parts: [{ text: message }] }
+              ],
               generationConfig: { temperature: 0.4, maxOutputTokens: 350 }
             })
           }
@@ -129,32 +135,63 @@ export default {
     <form id="form">
       <input id="message" placeholder="Ej.: ¿Qué promociones tienen?" maxlength="2000" required>
       <button id="send" type="submit">Enviar mensaje</button>
+      <button id="reset" type="button" style="background:#71877d">Nueva conversación</button>
     </form>
-    <h3>Respuesta</h3>
-    <pre id="result">Aquí aparecerá la respuesta de Gemini.</pre>
-    <small>Entorno de prueba: todavía no está conectado a WhatsApp.</small>
+    <h3>Conversación</h3>
+    <pre id="result">Aquí aparecerá la conversación con Gemini.</pre>
+    <small>Memoria temporal: conserva los últimos mensajes mientras esta página permanezca abierta. Al recargar, comienza de nuevo. Todavía no está conectado a WhatsApp.</small>
   </main>
   <script>
     const form = document.getElementById("form");
     const input = document.getElementById("message");
     const result = document.getElementById("result");
     const send = document.getElementById("send");
+    const reset = document.getElementById("reset");
+    const history = [];
+
+    function showConversation() {
+      result.textContent = history.map(item =>
+        (item.role === "user" ? "Tú: " : "Suu Sushi: ") + item.text
+      ).join("\\n\\n") || "Aquí aparecerá la conversación con Gemini.";
+      result.scrollTop = result.scrollHeight;
+    }
+
+    reset.addEventListener("click", () => {
+      history.length = 0;
+      showConversation();
+      input.focus();
+    });
+
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
+      const message = input.value.trim();
+      if (!message) return;
+      history.push({ role: "user", text: message });
+      showConversation();
+      input.value = "";
       send.disabled = true;
-      result.textContent = "Gemini está pensando...";
       try {
         const response = await fetch("/chat", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ message: input.value })
+          body: JSON.stringify({ message, history: history.slice(0, -1) })
         });
         const data = await response.json();
-        result.textContent = data.reply || data.error || "Sin respuesta";
+        if (!response.ok || !data.ok) {
+          history.pop();
+          showConversation();
+          result.textContent += "\\n\\nError: " + (data.error || "No se recibió respuesta.");
+          return;
+        }
+        history.push({ role: "model", text: data.reply });
+        showConversation();
       } catch {
-        result.textContent = "No se pudo conectar con el Worker.";
+        history.pop();
+        showConversation();
+        result.textContent += "\\n\\nNo se pudo conectar con el Worker.";
       } finally {
         send.disabled = false;
+        input.focus();
       }
     });
   </script>
