@@ -1,3 +1,35 @@
+
+const IMAGE_BASE = "https://raw.githubusercontent.com/Mowy21/Suu-Sushi/3770b44464d2c799c7070b94a568b49a0d2dc221/imagenes/";
+const MEDIA_IMAGES = {
+  carta1: { label: "Carta 1", url: IMAGE_BASE + "Carta%201.jpeg" },
+  carta2: { label: "Carta 2", url: IMAGE_BASE + "Carta%202.jpeg" },
+  explosion: { label: "Explosión de Sabores", url: IMAGE_BASE + "Promo%201.jpeg" },
+  comboCrush: { label: "Combo Crush", url: IMAGE_BASE + "Promo%202.jpeg" },
+  sushiboom: { label: "Sushiboom", url: IMAGE_BASE + "Promo%203.jpeg" },
+  paMiNoMas: { label: "Pa' Mi No Más", url: IMAGE_BASE + "Promo%204.jpeg" },
+  fullMakis: { label: "Full Makis", url: IMAGE_BASE + "Promo%205.jpeg" },
+  promo1y2: { label: "Promo 1 y Promo 2", url: IMAGE_BASE + "Promo%206.jpeg" }
+};
+
+function getMediaForMessage(message) {
+  const q = String(message || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const allPromos = [
+    MEDIA_IMAGES.explosion, MEDIA_IMAGES.comboCrush, MEDIA_IMAGES.sushiboom,
+    MEDIA_IMAGES.paMiNoMas, MEDIA_IMAGES.fullMakis, MEDIA_IMAGES.promo1y2
+  ];
+  if (/combo\s*crush/.test(q)) return [MEDIA_IMAGES.comboCrush];
+  if (/sushi\s*boom|sushiboom/.test(q)) return [MEDIA_IMAGES.sushiboom];
+  if (/pa\s*mi\s*no\s*mas/.test(q)) return [MEDIA_IMAGES.paMiNoMas];
+  if (/full\s*makis/.test(q)) return [MEDIA_IMAGES.fullMakis];
+  if (/explosion/.test(q)) return [MEDIA_IMAGES.explosion];
+  if (/promo(n|cion)?\s*[12]\b/.test(q)) return [MEDIA_IMAGES.promo1y2];
+  if (/promos?|promociones|ofertas|combos/.test(q)) return allPromos;
+  if (/carta|variedades|sabores|makis|alitas|bebidas|precios|menu/.test(q)) {
+    return [MEDIA_IMAGES.carta1, MEDIA_IMAGES.carta2];
+  }
+  return [MEDIA_IMAGES.carta1, MEDIA_IMAGES.carta2, ...allPromos];
+}
+
 const SYSTEM_PROMPT = `Eres la persona encargada de atender los mensajes y organizar los pedidos de Suu Sushi, un negocio de sushi delivery en Lima Sur, Perú. Tu trato debe sentirse como el de un miembro real del equipo de atención: cercano, amable, ágil, natural y resolutivo. Responde siempre en español, con mensajes breves, claros y humanos.
 
 IDENTIDAD Y FORMA DE HABLAR
@@ -109,7 +141,7 @@ export default {
           .trim();
 
         if (!reply) return json({ ok: false, error: "Gemini no devolvió texto. Intenta nuevamente." }, 502);
-        return json({ ok: true, reply });
+        return json({ ok: true, reply, media: getMediaForMessage(message) });
       } catch {
         return json({ ok: false, error: "No se pudo procesar el mensaje. Intenta nuevamente." }, 400);
       }
@@ -132,7 +164,14 @@ export default {
     input{box-sizing:border-box;width:100%;padding:13px;border:1px solid #b9d9cc;border-radius:9px;font-size:16px}
     button{margin-top:12px;background:#35b985;color:white;border:0;border-radius:9px;padding:12px 18px;font-size:16px;cursor:pointer}
     button:disabled{opacity:.6;cursor:wait}
-    pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f1f8f4;padding:14px;border-radius:9px;min-height:48px}
+    .conversation{background:#f1f8f4;padding:14px;border-radius:9px;min-height:48px;max-height:620px;overflow:auto}
+    .message{margin:0 0 16px;padding:10px;background:white;border-radius:10px;overflow-wrap:anywhere}
+    .message strong{display:block;color:#218b66;font-size:12px;margin-bottom:6px}
+    .message p{margin:0;white-space:pre-wrap}
+    .media-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:9px;margin-top:10px}
+    .media-grid img{width:100%;height:auto;display:block;border-radius:8px;border:1px solid #d9e9e1}
+    .media-grid figure{margin:0}
+    .media-grid figcaption{font-size:12px;color:#527467;margin-top:4px}
     small{color:#527467}
   </style>
 </head>
@@ -146,7 +185,7 @@ export default {
       <button id="reset" type="button" style="background:#71877d">Nueva conversación</button>
     </form>
     <h3>Conversación</h3>
-    <pre id="result">Aquí aparecerá la conversación con Gemini.</pre>
+    <div id="result" class="conversation">Aquí aparecerá la conversación con Gemini.</div>
     <small>Memoria temporal: conserva los últimos mensajes mientras esta página permanezca abierta. Al recargar, comienza de nuevo. Todavía no está conectado a WhatsApp.</small>
   </main>
   <script>
@@ -158,9 +197,37 @@ export default {
     const history = [];
 
     function showConversation() {
-      result.textContent = history.map(item =>
-        (item.role === "user" ? "Tú: " : "Suu Sushi: ") + item.text
-      ).join("\\n\\n") || "Aquí aparecerá la conversación con Gemini.";
+      result.replaceChildren();
+      if (!history.length) {
+        result.textContent = "Aquí aparecerá la conversación con Gemini.";
+        return;
+      }
+      for (const item of history) {
+        const bubble = document.createElement("div");
+        bubble.className = "message";
+        const heading = document.createElement("strong");
+        heading.textContent = item.role === "user" ? "Tú" : "Suu Sushi";
+        const paragraph = document.createElement("p");
+        paragraph.textContent = item.text;
+        bubble.append(heading, paragraph);
+        if (item.role === "model" && Array.isArray(item.media) && item.media.length) {
+          const gallery = document.createElement("div");
+          gallery.className = "media-grid";
+          for (const media of item.media) {
+            const figure = document.createElement("figure");
+            const img = document.createElement("img");
+            img.src = media.url;
+            img.alt = media.label || "Imagen de Suu Sushi";
+            img.loading = "lazy";
+            const caption = document.createElement("figcaption");
+            caption.textContent = media.label || "Suu Sushi";
+            figure.append(img, caption);
+            gallery.append(figure);
+          }
+          bubble.append(gallery);
+        }
+        result.append(bubble);
+      }
       result.scrollTop = result.scrollHeight;
     }
 
@@ -191,7 +258,7 @@ export default {
           result.textContent += "\\n\\nError: " + (data.error || "No se recibió respuesta.");
           return;
         }
-        history.push({ role: "model", text: data.reply });
+        history.push({ role: "model", text: data.reply, media: Array.isArray(data.media) ? data.media : [] });
         showConversation();
       } catch {
         history.pop();
