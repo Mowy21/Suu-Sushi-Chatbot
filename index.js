@@ -19,7 +19,7 @@ function getMediaForMessage(message) {
   ];
   if (/combo\s*crush/.test(q)) return [MEDIA_IMAGES.comboCrush];
   if (/sushi\s*boom|sushiboom/.test(q)) return [MEDIA_IMAGES.sushiboom];
-  if (/pa\s*mi\s*no\s*mas/.test(q)) return [MEDIA_IMAGES.paMiNoMas];
+  if (/pa'?\s*mi\s*no\s*mas/.test(q)) return [MEDIA_IMAGES.paMiNoMas];
   if (/full\s*makis/.test(q)) return [MEDIA_IMAGES.fullMakis];
   if (/explosion/.test(q)) return [MEDIA_IMAGES.explosion];
   if (/promo(n|cion)?\s*[12]\b/.test(q)) return [MEDIA_IMAGES.promo1y2];
