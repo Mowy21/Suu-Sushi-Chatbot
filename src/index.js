@@ -291,6 +291,7 @@ export default {
         <label for="businessKnowledge">Información y reglas del negocio</label><textarea id="businessKnowledge" rows="9" style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #b9d9cc;border-radius:9px;font:14px Arial"></textarea>
         <label for="businessMedia">Imágenes (JSON opcional)</label><textarea id="businessMedia" rows="5" placeholder='{"base":"https://.../","files":{"carta1":["Carta","carta.jpg"]}}' style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #b9d9cc;border-radius:9px;font:14px monospace"></textarea>
         <button id="saveBusiness" type="button">Guardar negocio</button>
+        <p id="saveStatus" role="status" style="font-size:14px;white-space:pre-wrap;margin:10px 0;color:#245b45"></p>
         <small>La información se guarda en Cloudflare KV. El ID de un negocio existente no se puede cambiar.</small>
       </div>
     </section>
@@ -402,7 +403,11 @@ export default {
     businessList.addEventListener("change", () => fillBusiness(adminBusinesses.find(b => b.id === businessList.value)));
     document.getElementById("newBusiness").addEventListener("click", () => { businessList.value = ""; fillBusiness(null); });
     document.getElementById("saveBusiness").addEventListener("click", async () => {
-      const status = document.getElementById("adminStatus");
+      const status = document.getElementById("saveStatus");
+      const button = document.getElementById("saveBusiness");
+      button.disabled = true;
+      button.textContent = "Guardando...";
+      status.textContent = "Enviando información a Cloudflare KV...";
       try {
         const id = document.getElementById("businessId").value.trim().toLowerCase();
         const body = { id, name: document.getElementById("businessName").value, type: document.getElementById("businessType").value, knowledge: document.getElementById("businessKnowledge").value, media: null };
@@ -414,11 +419,16 @@ export default {
         await loadBusinesses();
         businessList.value = id;
         fillBusiness(adminBusinesses.find(b => b.id === id));
-        status.textContent = "Negocio guardado correctamente.";
-      } catch (e) { status.textContent = e.message; }
+        status.textContent = "¡Negocio guardado correctamente!";
+        adminStatus.textContent = "Cambios guardados en Cloudflare KV.";
+      } catch (e) {
+        status.textContent = "No se pudo guardar: " + (e.message || "Error desconocido.");
+        adminStatus.textContent = "Revisa el mensaje debajo del botón Guardar negocio.";
+      } finally {
+        button.disabled = false;
+        button.textContent = "Guardar negocio";
+      }
     });
-
-    reset.addEventListener("click", () => {
       history.length = 0;
       showConversation();
       input.focus();
