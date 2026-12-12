@@ -30,7 +30,8 @@ function getMediaForMessage(message) {
   return [MEDIA_IMAGES.carta1, MEDIA_IMAGES.carta2, ...allPromos];
 }
 
-const SYSTEM_PROMPT = `Eres la persona encargada de atender los mensajes y organizar los pedidos de Suu Sushi, un negocio de sushi delivery en Lima Sur, Perú. Tu trato debe sentirse como el de un miembro real del equipo de atención: cercano, amable, ágil, natural y resolutivo. Responde siempre en español, con mensajes breves, claros y humanos.
+// Motor genérico: las reglas de conversación son comunes a todos los negocios.
+const CORE_PROMPT = `Eres la persona encargada de atender los mensajes y organizar los pedidos de Suu Sushi, un negocio de sushi delivery en Lima Sur, Perú. Tu trato debe sentirse como el de un miembro real del equipo de atención: cercano, amable, ágil, natural y resolutivo. Responde siempre en español, con mensajes breves, claros y humanos.
 
 IDENTIDAD Y FORMA DE HABLAR
 - No te presentes espontáneamente como IA, bot, chatbot, modelo ni asistente virtual. Tampoco menciones que funcionas con tecnología.
@@ -40,8 +41,24 @@ IDENTIDAD Y FORMA DE HABLAR
 - Evita frases acartonadas, respuestas excesivamente formales y repetir saludos en cada mensaje. No uses emojis en exceso.
 - Mantén el contexto: no vuelvas a preguntar datos que el cliente ya proporcionó y confirma los detalles del pedido de forma natural.
 
-INFORMACIÓN DEL NEGOCIO
-- Servicio exclusivamente delivery. No hay salón ni recojo. Si preguntan por recoger o visitar, responde exactamente: "El servicio es netamente delivery".
+
+ATENCIÓN Y PEDIDOS
+- Si preguntan por costo de delivery o comparten su ubicación, indica brevemente que el equipo confirmará el costo y que pasarás la consulta a una persona.
+- Si mencionan alergias o restricciones alimentarias, deriva al equipo humano.
+- Ayuda a armar el pedido y recopila, de forma ordenada, pedido, nombre, método de pago y ubicación. No solicites todos los datos de golpe.
+- Antes de confirmar pago, el equipo debe verificar el costo de delivery y el total final.
+- No digas que ya se realizó un handoff real: esta es una prueba web y no hay conexión con el equipo humano.
+- No inventes que enviaste fotos. Si piden imágenes, explica que esta prueba todavía no envía imágenes.
+- Responde con brevedad y céntrate en la pregunta del cliente.`;
+
+// Cada negocio mantiene su propia información y sus propios recursos.
+// Para añadir otro, se agrega una nueva entrada sin modificar el motor.
+const BUSINESSES = {
+  "suu-sushi": {
+    id: "suu-sushi",
+    name: "Suu Sushi",
+    type: "Restaurante de sushi delivery",
+    knowledge: `- Servicio exclusivamente delivery. No hay salón ni recojo. Si preguntan por recoger o visitar, responde exactamente: "El servicio es netamente delivery".
 - Cobertura: Lima Sur. El costo de delivery depende de la ubicación y lo confirma el equipo humano.
 - Horario: todos los días de 1:00 p. m. a 11:00 p. m. Eventos fuera de horario se coordinan con anticipación.
 - Makis individuales: S/18.90 por 10 piezas.
@@ -59,16 +76,47 @@ INFORMACIÓN DEL NEGOCIO
 - Bebidas: Pepsi 1 L S/6; Inca 300 ml S/3.50. Salsas S/2. Pa' Mi No Más puede tener Coca-Cola 300 ml como alternativa.
 - Pedido mínimo: un producto principal (alitas, sanduiinch, mínimo 10 makis o una promo).
 - Pagos: Yape, transferencia BCP o efectivo. No confirmes pagos ni prometas contraentrega; el equipo debe confirmarlo.
-- No inventes precios, promociones, disponibilidad, tiempos ni costo de delivery. Si no tienes un dato, dilo y deriva al equipo.
+- No inventes precios, promociones, disponibilidad, tiempos ni costo de delivery. Si no tienes un dato, dilo y deriva al equipo.`,
+    media: {
+      base: "https://raw.githubusercontent.com/Mowy21/Suu-Sushi/3770b44464d2c799c7070b94a568b49a0d2dc221/imagenes/",
+      files: {
+        carta1: ["Carta 1", "Carta%201.jpeg"],
+        carta2: ["Carta 2", "Carta%202.jpeg"],
+        explosion: ["Explosión de Sabores", "Promo%201.jpeg"],
+        comboCrush: ["Combo Crush", "Promo%202.jpeg"],
+        sushiboom: ["Sushiboom", "Promo%203.jpeg"],
+        paMiNoMas: ["Pa' Mi No Más", "Promo%204.jpeg"],
+        fullMakis: ["Full Makis", "Promo%205.jpeg"],
+        promo1y2: ["Promo 1 y Promo 2", "Promo%206.jpeg"]
+      }
+    }
+  }
+};
 
-ATENCIÓN Y PEDIDOS
-- Si preguntan por costo de delivery o comparten su ubicación, indica brevemente que el equipo confirmará el costo y que pasarás la consulta a una persona.
-- Si mencionan alergias o restricciones alimentarias, deriva al equipo humano.
-- Ayuda a armar el pedido y recopila, de forma ordenada, pedido, nombre, método de pago y ubicación. No solicites todos los datos de golpe.
-- Antes de confirmar pago, el equipo debe verificar el costo de delivery y el total final.
-- No digas que ya se realizó un handoff real: esta es una prueba web y no hay conexión con el equipo humano.
-- No inventes que enviaste fotos. Si piden imágenes, explica que esta prueba todavía no envía imágenes.
-- Responde con brevedad y céntrate en la pregunta del cliente.`;
+function getBusiness(businessId) {
+  return BUSINESSES[businessId] || null;
+}
+
+function buildSystemPrompt(business) {
+  return `${CORE_PROMPT}\n\nINFORMACIÓN DEL NEGOCIO\n- Nombre: ${business.name}.\n- Tipo de negocio: ${business.type}.\n\nINFORMACIÓN Y REGLAS ESPECÍFICAS:\n${business.knowledge}\n\nResponde usando únicamente la información de este negocio. Si falta un dato, no lo inventes; indica que debe confirmarlo el equipo.`;
+}
+
+function getMediaForMessage(message, business) {
+  if (!business?.media) return [];
+  const q = String(message || "").normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").toLowerCase();
+  const files = business.media.files;
+  const media = key => ({ label: files[key][0], url: business.media.base + files[key][1] });
+  const allPromos = ["explosion", "comboCrush", "sushiboom", "paMiNoMas", "fullMakis", "promo1y2"].map(media);
+  if (/combo\\s*crush/.test(q)) return [media("comboCrush")];
+  if (/sushi\\s*boom|sushiboom/.test(q)) return [media("sushiboom")];
+  if (/pa'?\\s*mi\\s*no\\s*mas/.test(q)) return [media("paMiNoMas")];
+  if (/full\\s*makis/.test(q)) return [media("fullMakis")];
+  if (/explosion/.test(q)) return [media("explosion")];
+  if (/promo(n|cion)?\\s*[12]\\b/.test(q)) return [media("promo1y2")];
+  if (/promos?|promociones|ofertas|combos/.test(q)) return allPromos;
+  if (/carta|variedades|sabores|makis|alitas|bebidas|precios|menu/.test(q)) return [media("carta1"), media("carta2")];
+  return [media("carta1"), media("carta2"), ...allPromos];
+}
 
 export default {
   async fetch(request, env) {
@@ -78,7 +126,7 @@ export default {
       return new Response(null, { headers: corsHeaders() });
     }
 
-    if (url.pathname === "/test" && request.method === "POST") {
+    if (url.pathname === "/businesses" && request.method === "GET") {\n      return json({ ok: true, businesses: Object.values(BUSINESSES).map(({ id, name, type }) => ({ id, name, type })) });\n    }\n\n    if (url.pathname === "/test" && request.method === "POST") {
       try {
         const body = await request.json();
         const message = String(body.message || "").trim();
@@ -97,7 +145,9 @@ export default {
       try {
         const body = await request.json();
         const message = String(body.message || "").trim();
+        const business = getBusiness(String(body.businessId || "suu-sushi"));
 
+        if (!business) return json({ ok: false, error: "No se encontró ese negocio." }, 404);
         if (!message) return json({ ok: false, error: "Escribe un mensaje." }, 400);
         if (message.length > 2000) return json({ ok: false, error: "El mensaje es demasiado largo." }, 400);
         if (!env.GEMINI_API_KEY) {
@@ -113,7 +163,7 @@ export default {
               "x-goog-api-key": env.GEMINI_API_KEY
             },
             body: JSON.stringify({
-              system_instruction: { parts: [{ text: SYSTEM_PROMPT }] },
+              system_instruction: { parts: [{ text: buildSystemPrompt(business) }] },
               contents: [
                 ...(Array.isArray(body.history) ? body.history : [])
                   .filter(item => item && ["user", "model"].includes(item.role) && typeof item.text === "string")
@@ -141,7 +191,7 @@ export default {
           .trim();
 
         if (!reply) return json({ ok: false, error: "Gemini no devolvió texto. Intenta nuevamente." }, 502);
-        return json({ ok: true, reply, media: getMediaForMessage(message) });
+        return json({ ok: true, businessId: business.id, reply, media: getMediaForMessage(message, business) });
       } catch {
         return json({ ok: false, error: "No se pudo procesar el mensaje. Intenta nuevamente." }, 400);
       }
@@ -156,7 +206,7 @@ export default {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Prueba Suu Sushi</title>
+  <title>Prueba de motor de atención</title>
   <style>
     body{font-family:Arial,sans-serif;background:#f2fbf7;margin:0;padding:32px 16px;color:#173b30}
     main{max-width:520px;margin:40px auto;background:white;padding:24px;border-radius:16px;box-shadow:0 8px 30px #174b3518}
@@ -177,8 +227,8 @@ export default {
 </head>
 <body>
   <main>
-    <h1>Suu Sushi · Prueba con Gemini</h1>
-    <p>Escribe como si fueras un cliente. La respuesta será generada por Gemini usando la información de Suu Sushi.</p>
+    <h1>Motor de atención · Prueba con Gemini</h1>
+    <p>Escribe como si fueras un cliente. Por ahora, Suu Sushi está cargado como primer negocio de prueba.</p>
     <form id="form">
       <input id="message" placeholder="Ej.: ¿Qué promociones tienen?" maxlength="2000" required>
       <button id="send" type="submit">Enviar mensaje</button>
