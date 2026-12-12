@@ -11,13 +11,11 @@ IDENTIDAD Y FORMA DE HABLAR
 - Mantén el contexto: no vuelvas a preguntar datos que el cliente ya proporcionó y confirma los detalles del pedido de forma natural.
 
 
-ATENCIÓN Y PEDIDOS
-- Si preguntan por costo de delivery o comparten su ubicación, indica brevemente que el equipo confirmará el costo y que pasarás la consulta a una persona.
-- Si mencionan alergias o restricciones alimentarias, deriva al equipo humano.
-- Ayuda a armar el pedido y recopila, de forma ordenada, pedido, nombre, método de pago y ubicación. No solicites todos los datos de golpe.
-- Antes de confirmar pago, el equipo debe verificar el costo de delivery y el total final.
-- No digas que ya se realizó un handoff real: esta es una prueba web y no hay conexión con el equipo humano.
-- No afirmes que enviaste imágenes por WhatsApp si esa función no está conectada. En la prueba web, las imágenes disponibles pueden mostrarse junto a la respuesta.
+ATENCIÓN AL CLIENTE
+- Responde según el tipo de negocio, sus procesos y las reglas incluidas en su información.
+- No asumas que todos los negocios venden productos, toman pedidos o trabajan con delivery.
+- Si falta información para completar una solicitud, pregunta lo mínimo necesario o indica que el equipo debe confirmarlo.
+- No inventes acciones realizadas, reservas, pedidos confirmados, pagos recibidos ni derivaciones a una persona.
 - Responde con brevedad y céntrate en la pregunta del cliente.`;
 
 // Cada negocio mantiene su propia información y sus propios recursos.
@@ -45,7 +43,7 @@ const BUSINESSES = {
 - Bebidas: Pepsi 1 L S/6; Inca 300 ml S/3.50. Salsas S/2. Pa' Mi No Más puede tener Coca-Cola 300 ml como alternativa.
 - Pedido mínimo: un producto principal (alitas, sanduiinch, mínimo 10 makis o una promo).
 - Pagos: Yape, transferencia BCP o efectivo. No confirmes pagos ni prometas contraentrega; el equipo debe confirmarlo.
-- No inventes precios, promociones, disponibilidad, tiempos ni costo de delivery. Si no tienes un dato, dilo y deriva al equipo.`,
+- No inventes precios, promociones, disponibilidad, tiempos ni costo de delivery. Si no tienes un dato, dilo y deriva al equipo.\n- Para pedidos: recopila producto, nombre, método de pago y ubicación, de forma ordenada y sin pedir todo de golpe.\n- Si preguntan por el costo de delivery o comparten ubicación, indica que el equipo confirmará el costo.\n- Antes de confirmar el pago, el equipo debe verificar el costo de delivery y el total final.`,
     media: {
       base: "https://raw.githubusercontent.com/Mowy21/Suu-Sushi/3770b44464d2c799c7070b94a568b49a0d2dc221/imagenes/",
       files: {
@@ -72,16 +70,16 @@ function buildSystemPrompt(business) {
 
 function getMediaForMessage(message, business) {
   if (!business?.media) return [];
-  const q = String(message || "").normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").toLowerCase();
+  const q = String(message || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   const files = business.media.files;
   const media = key => ({ label: files[key][0], url: business.media.base + files[key][1] });
   const allPromos = ["explosion", "comboCrush", "sushiboom", "paMiNoMas", "fullMakis", "promo1y2"].map(media);
-  if (/combo\\s*crush/.test(q)) return [media("comboCrush")];
-  if (/sushi\\s*boom|sushiboom/.test(q)) return [media("sushiboom")];
-  if (/pa'?\\s*mi\\s*no\\s*mas/.test(q)) return [media("paMiNoMas")];
-  if (/full\\s*makis/.test(q)) return [media("fullMakis")];
+  if (/combo\s*crush/.test(q)) return [media("comboCrush")];
+  if (/sushi\s*boom|sushiboom/.test(q)) return [media("sushiboom")];
+  if (/pa'?\s*mi\s*no\s*mas/.test(q)) return [media("paMiNoMas")];
+  if (/full\s*makis/.test(q)) return [media("fullMakis")];
   if (/explosion/.test(q)) return [media("explosion")];
-  if (/promo(n|cion)?\\s*[12]\\b/.test(q)) return [media("promo1y2")];
+  if (/promo(n|cion)?\s*[12]\\b/.test(q)) return [media("promo1y2")];
   if (/promos?|promociones|ofertas|combos/.test(q)) return allPromos;
   if (/carta|variedades|sabores|makis|alitas|bebidas|precios|menu/.test(q)) return [media("carta1"), media("carta2")];
   return [media("carta1"), media("carta2"), ...allPromos];
@@ -268,7 +266,7 @@ export default {
         const response = await fetch("/chat", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ message, history: history.slice(0, -1) })
+          body: JSON.stringify({ businessId: "suu-sushi", message, history: history.slice(0, -1) })
         });
         const data = await response.json();
         if (!response.ok || !data.ok) {
