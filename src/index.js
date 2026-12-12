@@ -429,6 +429,8 @@ export default {
         button.textContent = "Guardar negocio";
       }
     });
+
+    reset.addEventListener("click", () => {
       history.length = 0;
       showConversation();
       input.focus();
