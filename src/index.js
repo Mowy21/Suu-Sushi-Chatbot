@@ -60,8 +60,35 @@ const BUSINESSES = {
   }
 };
 
-function getBusiness(businessId) {
-  return BUSINESSES[businessId] || null;
+async function ensureSeeded(env) {
+  if (!env.BUSINESSES_KV) throw new Error("Falta la conexión BUSINESSES_KV.");
+  let ids = await env.BUSINESSES_KV.get("businesses:index", "json");
+  if (!Array.isArray(ids)) {
+    const existing = await env.BUSINESSES_KV.get("business:suu-sushi", "json");
+    if (!existing) await env.BUSINESSES_KV.put("business:suu-sushi", JSON.stringify(BUSINESSES["suu-sushi"]));
+    ids = ["suu-sushi"];
+    await env.BUSINESSES_KV.put("businesses:index", JSON.stringify(ids));
+  }
+  return ids;
+}
+
+async function getBusiness(env, businessId) {
+  if (!env.BUSINESSES_KV) return BUSINESSES[businessId] || null;
+  await ensureSeeded(env);
+  return await env.BUSINESSES_KV.get("business:" + businessId, "json");
+}
+
+function authorized(request, env) {
+  const expected = env.ADMIN_PASSWORD;
+  const supplied = request.headers.get("authorization") || "";
+  return Boolean(expected && supplied === "Bearer " + expected);
+}
+
+function validBusiness(data, id) {
+  return data && typeof data.name === "string" && data.name.trim().length > 0 &&
+    typeof data.type === "string" && data.type.trim().length > 0 &&
+    typeof data.knowledge === "string" && data.knowledge.length <= 30000 &&
+    /^[a-z0-9-]{2,40}$/.test(id);
 }
 
 function buildSystemPrompt(business) {
@@ -93,8 +120,57 @@ export default {
       return new Response(null, { headers: corsHeaders() });
     }
 
+    if (url.pathname.startsWith("/api/")) {
+      if (!env.ADMIN_PASSWORD) return json({ ok: false, error: "Configura ADMIN_PASSWORD en Cloudflare." }, 503);
+      if (!authorized(request, env)) return json({ ok: false, error: "Acceso no autorizado." }, 401);
+      try {
+        const ids = await ensureSeeded(env);
+        if (url.pathname === "/api/businesses" && request.method === "GET") {
+          const businesses = [];
+          for (const id of ids) {
+            const item = await env.BUSINESSES_KV.get("business:" + id, "json");
+            if (item) businesses.push(item);
+          }
+          return json({ ok: true, businesses });
+        }
+        if (url.pathname === "/api/businesses" && request.method === "POST") {
+          const body = await request.json();
+          const id = String(body.id || "").trim().toLowerCase();
+          if (!validBusiness(body, id)) return json({ ok: false, error: "Completa ID, nombre, tipo e información. El ID debe usar letras minúsculas, números o guiones." }, 400);
+          if (ids.includes(id)) return json({ ok: false, error: "Ya existe un negocio con ese ID." }, 409);
+          const business = { id, name: body.name.trim(), type: body.type.trim(), knowledge: body.knowledge, media: body.media && typeof body.media === "object" ? body.media : null };
+          await env.BUSINESSES_KV.put("business:" + id, JSON.stringify(business));
+          await env.BUSINESSES_KV.put("businesses:index", JSON.stringify([...ids, id]));
+          return json({ ok: true, business });
+        }
+        const match = url.pathname.match(/^\/api\/businesses\/([a-z0-9-]{2,40})$/);
+        if (match && request.method === "PUT") {
+          const id = match[1];
+          if (!ids.includes(id)) return json({ ok: false, error: "No se encontró ese negocio." }, 404);
+          const body = await request.json();
+          if (!validBusiness(body, id)) return json({ ok: false, error: "Nombre, tipo e información son obligatorios. Máximo 30 000 caracteres de información." }, 400);
+          const business = { id, name: body.name.trim(), type: body.type.trim(), knowledge: body.knowledge, media: body.media && typeof body.media === "object" ? body.media : null };
+          await env.BUSINESSES_KV.put("business:" + id, JSON.stringify(business));
+          return json({ ok: true, business });
+        }
+        return json({ ok: false, error: "Ruta no encontrada." }, 404);
+      } catch (error) {
+        return json({ ok: false, error: error.message || "Error al acceder a la base de datos." }, 500);
+      }
+    }
+
     if (url.pathname === "/businesses" && request.method === "GET") {
-      return json({ ok: true, businesses: Object.values(BUSINESSES).map(({ id, name, type }) => ({ id, name, type })) });
+      try {
+        const ids = await ensureSeeded(env);
+        const businesses = [];
+        for (const id of ids) {
+          const item = await env.BUSINESSES_KV.get("business:" + id, "json");
+          if (item) businesses.push({ id: item.id, name: item.name, type: item.type });
+        }
+        return json({ ok: true, businesses });
+      } catch (error) {
+        return json({ ok: false, error: error.message || "No se pudo cargar la lista." }, 503);
+      }
     }
 
     if (url.pathname === "/test" && request.method === "POST") {
@@ -116,7 +192,7 @@ export default {
       try {
         const body = await request.json();
         const message = String(body.message || "").trim();
-        const business = getBusiness(String(body.businessId || "suu-sushi"));
+        const business = await getBusiness(env, String(body.businessId || "suu-sushi"));
 
         if (!business) return json({ ok: false, error: "No se encontró ese negocio." }, 404);
         if (!message) return json({ ok: false, error: "Escribe un mensaje." }, 400);
@@ -199,7 +275,25 @@ export default {
 <body>
   <main>
     <h1>Motor de atención · Prueba con Gemini</h1>
-    <p>Escribe como si fueras un cliente. Por ahora, Suu Sushi está cargado como primer negocio de prueba.</p>
+    <p>Prueba la atención y administra la información de cada negocio desde aquí.</p>
+    <section style="border:1px solid #d9e9e1;padding:14px;border-radius:12px;margin:18px 0">
+      <h3 style="margin-top:0">Administrar negocios</h3>
+      <input id="adminPassword" type="password" placeholder="Contraseña de administrador">
+      <button id="adminLogin" type="button">Entrar al panel</button>
+      <p id="adminStatus"><small>El panel está protegido. La contraseña no se guarda en el navegador.</small></p>
+      <div id="adminPanel" hidden>
+        <label for="businessList">Negocio existente</label>
+        <select id="businessList" style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #b9d9cc;border-radius:9px;margin:6px 0"></select>
+        <button id="newBusiness" type="button" style="background:#71877d">Crear negocio nuevo</button>
+        <label for="businessId">ID (ej.: mi-negocio)</label><input id="businessId" placeholder="mi-negocio">
+        <label for="businessName">Nombre</label><input id="businessName" placeholder="Nombre del negocio">
+        <label for="businessType">Tipo de negocio</label><input id="businessType" placeholder="Ej.: tienda de ropa">
+        <label for="businessKnowledge">Información y reglas del negocio</label><textarea id="businessKnowledge" rows="9" style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #b9d9cc;border-radius:9px;font:14px Arial"></textarea>
+        <label for="businessMedia">Imágenes (JSON opcional)</label><textarea id="businessMedia" rows="5" placeholder='{"base":"https://.../","files":{"carta1":["Carta","carta.jpg"]}}' style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #b9d9cc;border-radius:9px;font:14px monospace"></textarea>
+        <button id="saveBusiness" type="button">Guardar negocio</button>
+        <small>La información se guarda en Cloudflare KV. El ID de un negocio existente no se puede cambiar.</small>
+      </div>
+    </section>
     <form id="form">
       <input id="message" placeholder="Ej.: ¿Qué promociones tienen?" maxlength="2000" required>
       <button id="send" type="submit">Enviar mensaje</button>
@@ -251,6 +345,67 @@ export default {
       }
       result.scrollTop = result.scrollHeight;
     }
+
+
+    const adminPassword = document.getElementById("adminPassword");
+    const adminStatus = document.getElementById("adminStatus");
+    const adminPanel = document.getElementById("adminPanel");
+    const businessList = document.getElementById("businessList");
+    let adminBusinesses = [];
+    let editingId = null;
+    async function adminRequest(path, options = {}) {
+      const response = await fetch(path, { ...options, headers: { "content-type": "application/json", "authorization": "Bearer " + adminPassword.value, ...(options.headers || {}) } });
+      const data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.error || "No se pudo completar la operación.");
+      return data;
+    }
+    function fillBusiness(b) {
+      editingId = b ? b.id : null;
+      document.getElementById("businessId").value = b ? b.id : "";
+      document.getElementById("businessId").disabled = Boolean(b);
+      document.getElementById("businessName").value = b ? b.name : "";
+      document.getElementById("businessType").value = b ? b.type : "";
+      document.getElementById("businessKnowledge").value = b ? b.knowledge : "";
+      document.getElementById("businessMedia").value = b && b.media ? JSON.stringify(b.media, null, 2) : "";
+    }
+    async function loadBusinesses() {
+      const data = await adminRequest("/api/businesses");
+      adminBusinesses = data.businesses;
+      businessList.replaceChildren();
+      for (const b of adminBusinesses) {
+        const option = document.createElement("option");
+        option.value = b.id; option.textContent = b.name + " (" + b.id + ")";
+        businessList.append(option);
+      }
+      if (adminBusinesses.length) {
+        businessList.disabled = false;
+        businessList.value = editingId && adminBusinesses.some(b => b.id === editingId) ? editingId : adminBusinesses[0].id;
+        fillBusiness(adminBusinesses.find(b => b.id === businessList.value));
+      } else { businessList.disabled = true; fillBusiness(null); }
+    }
+    document.getElementById("adminLogin").addEventListener("click", async () => {
+      adminStatus.textContent = "Comprobando acceso...";
+      try { await loadBusinesses(); adminPanel.hidden = false; adminStatus.textContent = "Acceso autorizado."; }
+      catch (e) { adminPanel.hidden = true; adminStatus.textContent = e.message; }
+    });
+    businessList.addEventListener("change", () => fillBusiness(adminBusinesses.find(b => b.id === businessList.value)));
+    document.getElementById("newBusiness").addEventListener("click", () => { businessList.value = ""; fillBusiness(null); });
+    document.getElementById("saveBusiness").addEventListener("click", async () => {
+      const status = document.getElementById("adminStatus");
+      try {
+        const id = document.getElementById("businessId").value.trim().toLowerCase();
+        const body = { id, name: document.getElementById("businessName").value, type: document.getElementById("businessType").value, knowledge: document.getElementById("businessKnowledge").value, media: null };
+        const mediaText = document.getElementById("businessMedia").value.trim();
+        if (mediaText) body.media = JSON.parse(mediaText);
+        const path = editingId ? "/api/businesses/" + editingId : "/api/businesses";
+        await adminRequest(path, { method: editingId ? "PUT" : "POST", body: JSON.stringify(body) });
+        editingId = id;
+        await loadBusinesses();
+        businessList.value = id;
+        fillBusiness(adminBusinesses.find(b => b.id === id));
+        status.textContent = "Negocio guardado correctamente.";
+      } catch (e) { status.textContent = e.message; }
+    });
 
     reset.addEventListener("click", () => {
       history.length = 0;
@@ -310,7 +465,7 @@ function json(data, status = 200) {
 function corsHeaders() {
   return {
     "access-control-allow-origin": "*",
-    "access-control-allow-methods": "GET, POST, OPTIONS",
-    "access-control-allow-headers": "content-type"
+    "access-control-allow-methods": "GET, POST, PUT, OPTIONS",
+    "access-control-allow-headers": "content-type, authorization"
   };
 }
