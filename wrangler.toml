@@ -1,3 +1,7 @@
 name = "suu-sushi-chatbot"
 main = "src/index.js"
 compatibility_date = "2026-12-08"
+
+[[kv_namespaces]]
+binding = "BUSINESSES_KV"
+id = "0bf8f2da5c97414899ceecb6eb2c5c23"
