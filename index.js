@@ -79,7 +79,7 @@ function getMediaForMessage(message, business) {
   if (/pa'?\s*mi\s*no\s*mas/.test(q)) return [media("paMiNoMas")];
   if (/full\s*makis/.test(q)) return [media("fullMakis")];
   if (/explosion/.test(q)) return [media("explosion")];
-  if (/promo(n|cion)?\s*[12]\\b/.test(q)) return [media("promo1y2")];
+  if (/promo(n|cion)?\s*[12]\b/.test(q)) return [media("promo1y2")];
   if (/promos?|promociones|ofertas|combos/.test(q)) return allPromos;
   if (/carta|variedades|sabores|makis|alitas|bebidas|precios|menu/.test(q)) return [media("carta1"), media("carta2")];
   return [media("carta1"), media("carta2"), ...allPromos];
@@ -93,7 +93,11 @@ export default {
       return new Response(null, { headers: corsHeaders() });
     }
 
-    if (url.pathname === "/businesses" && request.method === "GET") {\n      return json({ ok: true, businesses: Object.values(BUSINESSES).map(({ id, name, type }) => ({ id, name, type })) });\n    }\n\n    if (url.pathname === "/test" && request.method === "POST") {
+    if (url.pathname === "/businesses" && request.method === "GET") {
+      return json({ ok: true, businesses: Object.values(BUSINESSES).map(({ id, name, type }) => ({ id, name, type })) });
+    }
+
+    if (url.pathname === "/test" && request.method === "POST") {
       try {
         const body = await request.json();
         const message = String(body.message || "").trim();
