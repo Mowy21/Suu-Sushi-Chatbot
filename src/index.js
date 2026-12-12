@@ -295,6 +295,8 @@ export default {
       </div>
     </section>
     <form id="form">
+      <label for="chatBusiness">Probar atención de:</label>
+      <select id="chatBusiness" style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #b9d9cc;border-radius:9px;margin:6px 0 12px"></select>
       <input id="message" placeholder="Ej.: ¿Qué promociones tienen?" maxlength="2000" required>
       <button id="send" type="submit">Enviar mensaje</button>
       <button id="reset" type="button" style="background:#71877d">Nueva conversación</button>
@@ -309,7 +311,16 @@ export default {
     const result = document.getElementById("result");
     const send = document.getElementById("send");
     const reset = document.getElementById("reset");
+    const chatBusiness = document.getElementById("chatBusiness");
     const history = [];
+    fetch("/businesses").then(r => r.json()).then(data => {
+      chatBusiness.replaceChildren();
+      for (const b of (data.businesses || [])) {
+        const option = document.createElement("option");
+        option.value = b.id; option.textContent = b.name;
+        chatBusiness.append(option);
+      }
+    }).catch(() => { chatBusiness.textContent = "No se pudo cargar"; });
 
     function showConversation() {
       result.replaceChildren();
@@ -321,7 +332,7 @@ export default {
         const bubble = document.createElement("div");
         bubble.className = "message";
         const heading = document.createElement("strong");
-        heading.textContent = item.role === "user" ? "Tú" : "Suu Sushi";
+        heading.textContent = item.role === "user" ? "Tú" : (chatBusiness.selectedOptions[0]?.textContent || "Negocio");
         const paragraph = document.createElement("p");
         paragraph.textContent = item.text;
         bubble.append(heading, paragraph);
@@ -425,7 +436,7 @@ export default {
         const response = await fetch("/chat", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ businessId: "suu-sushi", message, history: history.slice(0, -1) })
+          body: JSON.stringify({ businessId: chatBusiness.value || "suu-sushi", message, history: history.slice(0, -1) })
         });
         const data = await response.json();
         if (!response.ok || !data.ok) {
