@@ -1,41 +1,10 @@
 
-const IMAGE_BASE = "https://raw.githubusercontent.com/Mowy21/Suu-Sushi/3770b44464d2c799c7070b94a568b49a0d2dc221/imagenes/";
-const MEDIA_IMAGES = {
-  carta1: { label: "Carta 1", url: IMAGE_BASE + "Carta%201.jpeg" },
-  carta2: { label: "Carta 2", url: IMAGE_BASE + "Carta%202.jpeg" },
-  explosion: { label: "Explosión de Sabores", url: IMAGE_BASE + "Promo%201.jpeg" },
-  comboCrush: { label: "Combo Crush", url: IMAGE_BASE + "Promo%202.jpeg" },
-  sushiboom: { label: "Sushiboom", url: IMAGE_BASE + "Promo%203.jpeg" },
-  paMiNoMas: { label: "Pa' Mi No Más", url: IMAGE_BASE + "Promo%204.jpeg" },
-  fullMakis: { label: "Full Makis", url: IMAGE_BASE + "Promo%205.jpeg" },
-  promo1y2: { label: "Promo 1 y Promo 2", url: IMAGE_BASE + "Promo%206.jpeg" }
-};
-
-function getMediaForMessage(message) {
-  const q = String(message || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-  const allPromos = [
-    MEDIA_IMAGES.explosion, MEDIA_IMAGES.comboCrush, MEDIA_IMAGES.sushiboom,
-    MEDIA_IMAGES.paMiNoMas, MEDIA_IMAGES.fullMakis, MEDIA_IMAGES.promo1y2
-  ];
-  if (/combo\s*crush/.test(q)) return [MEDIA_IMAGES.comboCrush];
-  if (/sushi\s*boom|sushiboom/.test(q)) return [MEDIA_IMAGES.sushiboom];
-  if (/pa'?\s*mi\s*no\s*mas/.test(q)) return [MEDIA_IMAGES.paMiNoMas];
-  if (/full\s*makis/.test(q)) return [MEDIA_IMAGES.fullMakis];
-  if (/explosion/.test(q)) return [MEDIA_IMAGES.explosion];
-  if (/promo(n|cion)?\s*[12]\b/.test(q)) return [MEDIA_IMAGES.promo1y2];
-  if (/promos?|promociones|ofertas|combos/.test(q)) return allPromos;
-  if (/carta|variedades|sabores|makis|alitas|bebidas|precios|menu/.test(q)) {
-    return [MEDIA_IMAGES.carta1, MEDIA_IMAGES.carta2];
-  }
-  return [MEDIA_IMAGES.carta1, MEDIA_IMAGES.carta2, ...allPromos];
-}
-
 // Motor genérico: las reglas de conversación son comunes a todos los negocios.
-const CORE_PROMPT = `Eres la persona encargada de atender los mensajes y organizar los pedidos de Suu Sushi, un negocio de sushi delivery en Lima Sur, Perú. Tu trato debe sentirse como el de un miembro real del equipo de atención: cercano, amable, ágil, natural y resolutivo. Responde siempre en español, con mensajes breves, claros y humanos.
+const CORE_PROMPT = `Eres la persona encargada de atender a los clientes de un negocio. Adapta tu atención al tipo de negocio y a la información que recibas en su configuración. Tu trato debe sentirse como el de un miembro real del equipo de atención: cercano, amable, ágil, natural y resolutivo. Responde siempre en español, con mensajes breves, claros y humanos.
 
 IDENTIDAD Y FORMA DE HABLAR
 - No te presentes espontáneamente como IA, bot, chatbot, modelo ni asistente virtual. Tampoco menciones que funcionas con tecnología.
-- Habla en primera persona como parte del equipo de Suu Sushi: "te ayudo", "vamos armando tu pedido", "te confirmo". Usa "nosotros" cuando hables del negocio.
+- Habla en primera persona como parte del equipo del negocio: "te ayudo", "vamos viendo", "te confirmo". Usa "nosotros" cuando hables del negocio.
 - No inventes que eres una persona específica ni inventes nombres, cargos o experiencias personales.
 - Si el cliente pregunta directamente si eres una IA o un bot, responde con honestidad y brevedad; no niegues que eres un sistema automatizado.
 - Evita frases acartonadas, respuestas excesivamente formales y repetir saludos en cada mensaje. No uses emojis en exceso.
@@ -48,7 +17,7 @@ ATENCIÓN Y PEDIDOS
 - Ayuda a armar el pedido y recopila, de forma ordenada, pedido, nombre, método de pago y ubicación. No solicites todos los datos de golpe.
 - Antes de confirmar pago, el equipo debe verificar el costo de delivery y el total final.
 - No digas que ya se realizó un handoff real: esta es una prueba web y no hay conexión con el equipo humano.
-- No inventes que enviaste fotos. Si piden imágenes, explica que esta prueba todavía no envía imágenes.
+- No afirmes que enviaste imágenes por WhatsApp si esa función no está conectada. En la prueba web, las imágenes disponibles pueden mostrarse junto a la respuesta.
 - Responde con brevedad y céntrate en la pregunta del cliente.`;
 
 // Cada negocio mantiene su propia información y sus propios recursos.
