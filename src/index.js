@@ -170,6 +170,28 @@ function buildSystemPrompt(business) {
   return CORE_PROMPT + "\\n\\nINFORMACIÓN DEL NEGOCIO\\n- Nombre: " + business.name + ".\\n- Tipo de negocio: " + business.type + ".\\n\\nINFORMACIÓN Y REGLAS ESPECÍFICAS:\\n" + business.knowledge + catalog + purchaseWorkflow + "\\n\\nResponde usando únicamente la información de este negocio. Si falta un dato, no lo inventes; indica que debe confirmarlo el equipo.";
 }
 
+async function classifyDeliveryLocationMessage(message, apiKey) {
+  if (!apiKey || !message) return false;
+  try {
+    const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
+      body: JSON.stringify({
+        system_instruction: { parts: [{ text: "Clasifica el mensaje de un cliente que acaba de recibir una solicitud de ubicación para delivery. Responde únicamente LOCATION si el texto es una dirección, distrito, urbanización, barrio, asentamiento, referencia o nombre de lugar que indique dónde entregar, aunque sea informal o sin números. Ejemplos: Valle Hermoso VMT, Las Gardenias SJM, Pamplona Alta. Responde OTHER si es una pregunta, saludo, consulta sobre productos, precios o promociones, comentario o cualquier texto que no indique un lugar. No supongas que una consulta es ubicación." }] },
+        contents: [{ role: "user", parts: [{ text: String(message).slice(0, 500) }] }],
+        generationConfig: { temperature: 0, maxOutputTokens: 5 }
+      })
+    });
+    if (!response.ok) return false;
+    const data = await response.json();
+    const result = (data.candidates?.[0]?.content?.parts || []).map(part => part.text || "").join("").trim().toUpperCase();
+    return result.includes("LOCATION");
+  } catch (error) {
+    console.error("No se pudo clasificar el mensaje como ubicación:", error);
+    return false;
+  }
+}
+
 async function sendBusinessAttentionNotification(topic, businessName) {
   if (!topic || typeof topic !== "string") {
     console.error("El negocio no tiene un tópico ntfy configurado.");
@@ -535,10 +557,18 @@ export default {
         };
         const locationWasRequested = locationRequestIndex >= 0;
         const messagesAfterRequest = locationWasRequested ? conversationHistory.slice(locationRequestIndex + 1) : [];
-        const locationAlreadyProvided = messagesAfterRequest.some(item =>
-          item && item.role === "user" && textLooksLikePlace(item.text)
-        );
-        const locationLooksProvided = textLooksLikePlace(message);
+        let locationAlreadyProvided = false;
+        if (locationWasRequested) {
+          for (const item of messagesAfterRequest) {
+            if (item && item.role === "user" &&
+                (textLooksLikePlace(item.text) || await classifyDeliveryLocationMessage(item.text, env.GEMINI_API_KEY))) {
+              locationAlreadyProvided = true;
+              break;
+            }
+          }
+        }
+        const locationLooksProvided = textLooksLikePlace(message) ||
+          (locationWasRequested && await classifyDeliveryLocationMessage(message, env.GEMINI_API_KEY));
         let notificationSent = null;
         if (locationWasRequested && !locationAlreadyProvided && locationLooksProvided && business.notificationTopic) {
           notificationSent = await sendBusinessAttentionNotification(business.notificationTopic, business.name);
