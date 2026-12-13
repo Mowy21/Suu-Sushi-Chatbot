@@ -165,7 +165,7 @@ function buildSystemPrompt(business) {
 - Cuando el equipo confirme el despacho, se compartirá el comprobante/voucher y el número de seguimiento. La referencia operativa indicada por el negocio es enviarlos el mismo día antes de la medianoche, una vez realizado el despacho; no prometas ese plazo si no está confirmado por el equipo.
 - Al recibir una dirección o destino, activa la notificación interna configurada para Dyson Store. Si el cliente pide hablar con un asesor, solicita atención humana y no inventes que ya fue transferido.
 - No inventes stock, precio, costo de envío, disponibilidad de agencia, despacho ni seguimiento. Si falta un dato, explica que el equipo debe confirmarlo.
-- Mantén las respuestas breves, cálidas y claras. No repitas todo el proceso si el cliente solo hizo una pregunta puntual.` : business.id === "suu-sushi" ? : business.id === "suu-sushi" ? `\n\nPROCESO DE PEDIDO DE SUU SUSHI (EXCLUSIVO DE ESTE NEGOCIO)
+- Mantén las respuestas breves, cálidas y claras. No repitas todo el proceso si el cliente solo hizo una pregunta puntual.` : business.id === "suu-sushi" ? `\n\nPROCESO DE PEDIDO DE SUU SUSHI (EXCLUSIVO DE ESTE NEGOCIO)
 - La galería inicial ya muestra las opciones disponibles. Después de mostrarla, no vuelvas a enviar imágenes ni enumeres todo el menú en esa conversación.
 - Ayuda al cliente a elegir con respuestas breves. Si elige una promo o combo, confirma qué incluye y su precio.
 - Para combos de makis, conserva las variedades elegidas y pregunta solo por las que falten.
@@ -540,7 +540,7 @@ export default {
         const locationRequestIndex = conversationHistory.reduce((found, item, index) => {
           if (item && ["model", "assistant"].includes(item.role) &&
               typeof item.text === "string" &&
-              /ubicaci[oó]n|direcci[oó]n|d[oó]nde\s+(?:se\s+)?encuentra/i.test(item.text)) {
+              /ubicaci[oó]n|direcci[oó]n|d[oó]nde\s+(?:se\s+)?encuentra|destino|departamento|agencia de shalom|shalom/i.test(item.text)) {
             return index;
           }
           return found;
@@ -574,7 +574,7 @@ export default {
         }
         const locationLooksProvided = textLooksLikePlace(message) ||
           (locationWasRequested && await classifyDeliveryLocationMessage(message, env.GEMINI_API_KEY));
-        const isAdvisorRequest = /\b(hablar con (?:un|una) (?:asesor|persona|humano|vendedor)|quiero (?:hablar|comunicarme) con (?:un|una) (?:asesor|persona|humano|vendedor)|(?:necesito|quiero) (?:un|una) asesor|asesor(?:a)? (?:humano|personal)|atenci[oó]n personalizada|representante|persona real|agente humano)\b/i.test(message);
+        const isAdvisorRequest = /\b(hablar con (?:un|una) (?:asesor|persona|humano|vendedor)|quiero (?:hablar|comunicarme) con (?:un|una) (?:asesor|persona|humano|vendedor)|(?:necesito|quiero) (?:un|una) asesor|asesor(?:a)?(?:\s+(?:humano|personal))?|atenci[oó]n personalizada|representante|persona real|agente humano|me atiende alguien|puedo hablar con alguien|comunicarme con alguien)\b/i.test(message);
         const locationNotificationNeeded = locationWasRequested && !locationAlreadyProvided && locationLooksProvided;
         const notificationReason = locationNotificationNeeded ? "ubicacion" : (isAdvisorRequest ? "asesor" : null);
         let notificationSent = null;
