@@ -120,6 +120,17 @@ async function getBusiness(env, businessId) {
   return await env.BUSINESSES_KV.get("business:" + businessId, "json");
 }
 
+
+async function getGlobalAutomationEnabled(env) {
+  const value = await env.BUSINESSES_KV.get("system:automation_enabled");
+  return value !== "false";
+}
+
+async function getBusinessAutomationEnabled(env, business) {
+  if (!business || business.automationEnabled === false) return false;
+  return true;
+}
+
 function authorized(request, env) {
   const expected = env.ADMIN_PASSWORD;
   const supplied = request.headers.get("authorization") || "";
@@ -417,6 +428,13 @@ export default {
         const business = await getBusiness(env, "suu-sushi");
         if (!business) throw new Error("No se encontró la configuración de Suu Sushi.");
 
+        if (!(await getGlobalAutomationEnabled(env))) {
+          return json({ ok: true, received: true, replied: false, reason: "global_automation_paused" });
+        }
+        if (!(await getBusinessAutomationEnabled(env, business))) {
+          return json({ ok: true, received: true, replied: false, reason: "business_automation_paused" });
+        }
+
         const conversationKey = "conversation:kapso:" + phoneNumberId + ":" + from;
         const storedHistory = await env.BUSINESSES_KV.get(conversationKey, "json");
         const history = Array.isArray(storedHistory) ? storedHistory : [];
@@ -484,6 +502,28 @@ export default {
             if (item) businesses.push(item);
           }
           return json({ ok: true, businesses });
+        }
+
+        if (url.pathname === "/api/automation" && request.method === "GET") {
+          return json({ ok: true, enabled: await getGlobalAutomationEnabled(env) });
+        }
+        if (url.pathname === "/api/automation" && request.method === "PUT") {
+          const body = await request.json();
+          if (typeof body.enabled !== "boolean") return json({ ok: false, error: "El estado debe ser verdadero o falso." }, 400);
+          await env.BUSINESSES_KV.put("system:automation_enabled", String(body.enabled));
+          return json({ ok: true, enabled: body.enabled });
+        }
+        const automationMatch = url.pathname.match(/^\\/api\\/businesses\\/([a-z0-9-]{2,40})\\/automation$/);
+        if (automationMatch && request.method === "PUT") {
+          const id = automationMatch[1];
+          if (!ids.includes(id)) return json({ ok: false, error: "No se encontró ese negocio." }, 404);
+          const body = await request.json();
+          if (typeof body.enabled !== "boolean") return json({ ok: false, error: "El estado debe ser verdadero o falso." }, 400);
+          const business = await env.BUSINESSES_KV.get("business:" + id, "json");
+          if (!business) return json({ ok: false, error: "No se encontró ese negocio." }, 404);
+          business.automationEnabled = body.enabled;
+          await env.BUSINESSES_KV.put("business:" + id, JSON.stringify(business));
+          return json({ ok: true, id, enabled: body.enabled });
         }
         if (url.pathname === "/api/businesses" && request.method === "POST") {
           const body = await request.json();
@@ -664,6 +704,24 @@ export default {
       <p id="adminStatus"><small>El panel está protegido. La contraseña no se guarda en el navegador.</small></p>
       <div id="adminPanel" hidden>
         <label for="businessList">Negocio existente</label>
+
+        <section style="border:1px solid #d9e9e1;padding:12px;border-radius:10px;margin:12px 0">
+          <strong>Control general del sistema</strong>
+          <label style="display:flex;align-items:center;gap:10px;margin-top:10px">
+            <input id="globalAutomationToggle" type="checkbox" style="width:auto">
+            <span id="globalAutomationLabel">Cargando estado...</span>
+          </label>
+          <small>Apaga este interruptor para pausar las respuestas automáticas de todos los negocios.</small>
+        </section>
+        <section style="border:1px solid #d9e9e1;padding:12px;border-radius:10px;margin:12px 0">
+          <strong>Control del negocio seleccionado</strong>
+          <label style="display:flex;align-items:center;gap:10px;margin-top:10px">
+            <input id="businessAutomationToggle" type="checkbox" style="width:auto">
+            <span id="businessAutomationLabel">Selecciona un negocio</span>
+          </label>
+          <small>Este interruptor afecta únicamente al negocio seleccionado.</small>
+          <p id="automationStatus" role="status" style="font-size:13px;margin:8px 0 0"></p>
+        </section>
         <select id="businessList" style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #b9d9cc;border-radius:9px;margin:6px 0"></select>
         <button id="newBusiness" type="button" style="background:#71877d">Crear negocio nuevo</button>
         <label for="businessId">ID (ej.: mi-negocio)</label><input id="businessId" placeholder="mi-negocio">
@@ -766,6 +824,8 @@ export default {
     }
     async function loadBusinesses() {
       const data = await adminRequest("/api/businesses");
+
+      await refreshAutomationControls();
       adminBusinesses = data.businesses;
       businessList.replaceChildren();
       for (const b of adminBusinesses) {
@@ -777,6 +837,7 @@ export default {
         businessList.disabled = false;
         businessList.value = editingId && adminBusinesses.some(b => b.id === editingId) ? editingId : adminBusinesses[0].id;
         fillBusiness(adminBusinesses.find(b => b.id === businessList.value));
+        await refreshAutomationControls();
       } else { businessList.disabled = true; fillBusiness(null); }
     }
     document.getElementById("adminLogin").addEventListener("click", async () => {
@@ -784,7 +845,55 @@ export default {
       try { await loadBusinesses(); adminPanel.hidden = false; adminStatus.textContent = "Acceso autorizado."; }
       catch (e) { adminPanel.hidden = true; adminStatus.textContent = e.message; }
     });
-    businessList.addEventListener("change", () => fillBusiness(adminBusinesses.find(b => b.id === businessList.value)));
+    businessList.addEventListener("change", async () => { fillBusiness(adminBusinesses.find(b => b.id === businessList.value)); try { await refreshAutomationControls(); } catch (e) { document.getElementById("automationStatus").textContent = e.message; } });
+
+    async function refreshAutomationControls() {
+      const globalToggle = document.getElementById("globalAutomationToggle");
+      const businessToggle = document.getElementById("businessAutomationToggle");
+      const globalLabel = document.getElementById("globalAutomationLabel");
+      const businessLabel = document.getElementById("businessAutomationLabel");
+      const status = document.getElementById("automationStatus");
+      const global = await adminRequest("/api/automation");
+      globalToggle.checked = global.enabled;
+      globalLabel.textContent = global.enabled ? "Sistema general activado" : "Sistema general pausado";
+      const selected = adminBusinesses.find(b => b.id === businessList.value);
+      if (!selected) {
+        businessToggle.checked = false;
+        businessToggle.disabled = true;
+        businessLabel.textContent = "Selecciona un negocio";
+        return;
+      }
+      const enabled = selected.automationEnabled !== false;
+      businessToggle.disabled = false;
+      businessToggle.checked = enabled;
+      businessLabel.textContent = enabled ? selected.name + ": respuestas activadas" : selected.name + ": respuestas pausadas";
+      status.textContent = "";
+    }
+    document.getElementById("globalAutomationToggle").addEventListener("change", async event => {
+      const toggle = event.currentTarget;
+      toggle.disabled = true;
+      try {
+        await adminRequest("/api/automation", { method: "PUT", body: JSON.stringify({ enabled: toggle.checked }) });
+        await refreshAutomationControls();
+      } catch (e) {
+        toggle.checked = !toggle.checked;
+        document.getElementById("automationStatus").textContent = "No se pudo cambiar el estado: " + e.message;
+      } finally { toggle.disabled = false; }
+    });
+    document.getElementById("businessAutomationToggle").addEventListener("change", async event => {
+      const toggle = event.currentTarget;
+      const id = businessList.value;
+      toggle.disabled = true;
+      try {
+        const data = await adminRequest("/api/businesses/" + id + "/automation", { method: "PUT", body: JSON.stringify({ enabled: toggle.checked }) });
+        const item = adminBusinesses.find(b => b.id === id);
+        if (item) item.automationEnabled = data.enabled;
+        await refreshAutomationControls();
+      } catch (e) {
+        toggle.checked = !toggle.checked;
+        document.getElementById("automationStatus").textContent = "No se pudo cambiar el estado: " + e.message;
+      } finally { toggle.disabled = false; }
+    });
     document.getElementById("newBusiness").addEventListener("click", () => { businessList.value = ""; fillBusiness(null); });
     document.getElementById("saveBusiness").addEventListener("click", async () => {
       const status = document.getElementById("saveStatus");
