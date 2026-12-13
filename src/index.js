@@ -1111,6 +1111,7 @@ button{border:1px solid #f4f6fa;background:#f4f6fa;color:#090c11;border-radius:1
 
     reset.addEventListener("click", () => {
       history.length = 0;
+      conversationId = (typeof crypto !== "undefined" && crypto.randomUUID) ? crypto.randomUUID() : ("test-" + Date.now() + "-" + Math.random().toString(36).slice(2));
       showConversation();
       input.focus();
     });
