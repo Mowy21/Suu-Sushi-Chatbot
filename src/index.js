@@ -568,12 +568,15 @@ export default {
         }
         const locationLooksProvided = textLooksLikePlace(message) ||
           (locationWasRequested && await classifyDeliveryLocationMessage(message, env.GEMINI_API_KEY));
+        const isAdvisorRequest = /\b(hablar con (?:un|una) (?:asesor|persona|humano|vendedor)|quiero (?:hablar|comunicarme) con (?:un|una) (?:asesor|persona|humano|vendedor)|(?:necesito|quiero) (?:un|una) asesor|asesor(?:a)? (?:humano|personal)|atenci[oó]n personalizada|representante|persona real|agente humano)\b/i.test(message);
+        const locationNotificationNeeded = locationWasRequested && !locationAlreadyProvided && locationLooksProvided;
+        const notificationReason = locationNotificationNeeded ? "ubicacion" : (isAdvisorRequest ? "asesor" : null);
         let notificationSent = null;
-        if (locationWasRequested && !locationAlreadyProvided && locationLooksProvided && business.notificationTopic) {
+        if (notificationReason && business.notificationTopic) {
           notificationSent = await sendBusinessAttentionNotification(business.notificationTopic, business.name);
         }
 
-        return json({ ok: true, businessId: business.id, reply, media, notificationSent });
+        return json({ ok: true, businessId: business.id, reply, media, notificationSent, notificationReason });
       } catch {
         return json({ ok: false, error: "No se pudo procesar el mensaje. Intenta nuevamente." }, 400);
       }
@@ -855,6 +858,9 @@ button{border:1px solid #f4f6fa;background:#f4f6fa;color:#090c11;border-radius:1
         }
         history.push({ role: "model", text: data.reply, media: Array.isArray(data.media) ? data.media : [] });
         showConversation();
+        if (data.notificationReason) {
+          result.textContent += "\\n\\n" + (data.notificationSent ? "NTFY: notificación enviada (" : "NTFY: no se pudo enviar (") + data.notificationReason + ").";
+        }
       } catch {
         history.pop();
         showConversation();
