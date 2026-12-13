@@ -695,6 +695,21 @@ export default {
           const saved = await env.BUSINESSES_KV.get(memoryKey, "json");
           persistentHistory = sanitizeDysonHistory(saved?.history || []);
           persistentMemory = saved?.memory || null;
+
+          // Una vez reportado el adelanto, la conversación queda bajo atención humana.
+          // No se procesa ni se envía otra respuesta automática en esta conversación.
+          if (saved?.handoffRequired === true || persistentMemory?.stage === "adelanto_reportado") {
+            return json({
+              ok: true,
+              blocked: true,
+              replied: false,
+              reason: "human_handoff",
+              businessId: business.id,
+              handoffRequired: true,
+              message: "Esta conversación está pendiente de atención del personal. El bot ya terminó su intervención."
+            });
+          }
+
           persistentHistory.push({ role: "user", text: message.replace(/\b\d{8}\b/g, "[DNI oculto]").slice(0, 2000) });
           persistentHistory = persistentHistory.slice(-20);
         }
@@ -829,10 +844,28 @@ export default {
         if (business.id === "dyson-store" && memoryKey) {
           const completedHistory = [...persistentHistory, { role: "model", text: reply }].slice(-20);
           const memory = buildDysonOrderMemory(completedHistory);
-          await env.BUSINESSES_KV.put(memoryKey, JSON.stringify({ businessId: business.id, history: completedHistory, memory }), { expirationTtl: 2592000 });
+          const conversationState = {
+            businessId: business.id,
+            history: completedHistory,
+            memory,
+            handoffRequired: isPaymentReported,
+            handoffAt: isPaymentReported ? new Date().toISOString() : null,
+            handoffReason: isPaymentReported ? "adelanto_reportado" : null
+          };
+          await env.BUSINESSES_KV.put(memoryKey, JSON.stringify(conversationState), { expirationTtl: 2592000 });
         }
 
-        return json({ ok: true, businessId: business.id, reply, media, notificationSent, notificationReason, notificationError });
+        return json({
+          ok: true,
+          businessId: business.id,
+          reply,
+          media,
+          notificationSent,
+          notificationReason,
+          notificationError,
+          handoffRequired: business.id === "dyson-store" && isPaymentReported,
+          handoffReason: business.id === "dyson-store" && isPaymentReported ? "adelanto_reportado" : null
+        });
       } catch {
         return json({ ok: false, error: "No se pudo procesar el mensaje. Intenta nuevamente." }, 400);
       }
@@ -1144,7 +1177,10 @@ button{border:1px solid #f4f6fa;background:#f4f6fa;color:#090c11;border-radius:1
         if (data.blocked) {
           history.pop();
           showConversation();
-          result.textContent += "\\n\\nPRUEBA CORRECTA: " + data.message + " (" + data.reason + ")";
+          const blockedLabel = data.reason === "human_handoff"
+            ? "ATENCIÓN HUMANA: "
+            : "PRUEBA CORRECTA: ";
+          result.textContent += "\\n\\n" + blockedLabel + data.message + " (" + data.reason + ")";
           return;
         }
         history.push({ role: "model", text: data.reply, media: Array.isArray(data.media) ? data.media : [] });
