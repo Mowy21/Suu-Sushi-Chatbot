@@ -818,7 +818,9 @@ export default {
           (business.id === "dyson-store" ? "dyson-alert-7k9p2x-m4v8q6-t3n5" : "");
         let notificationSent = null;
         let notificationError = null;
-        if (notificationReason && body.testMode !== true) {
+        // Las alertas NTFY también se envían desde el laboratorio de pruebas.
+        // testMode solo evita respuestas de WhatsApp; no debe silenciar avisos internos.
+        if (notificationReason) {
           const notificationResult = await sendBusinessAttentionNotification(notificationTopic, business.name);
           notificationSent = notificationResult.ok;
           notificationError = notificationResult.error || null;
@@ -1148,7 +1150,10 @@ button{border:1px solid #f4f6fa;background:#f4f6fa;color:#090c11;border-radius:1
         history.push({ role: "model", text: data.reply, media: Array.isArray(data.media) ? data.media : [] });
         showConversation();
         if (data.notificationReason) {
-          result.textContent += "\\n\\n" + (data.notificationSent ? "NTFY: notificación enviada (" : "NTFY: no se pudo enviar (") + data.notificationReason + ").";
+          let notificationMessage = "NTFY: notificación omitida (" + data.notificationReason + ").";
+          if (data.notificationSent === true) notificationMessage = "NTFY: notificación enviada (" + data.notificationReason + ").";
+          if (data.notificationSent === false) notificationMessage = "NTFY: no se pudo enviar (" + data.notificationReason + ").";
+          result.textContent += "\\n\\n" + notificationMessage;
           if (data.notificationError) result.textContent += " Detalle: " + data.notificationError;
         }
       } catch {
