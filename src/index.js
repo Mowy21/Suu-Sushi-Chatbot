@@ -513,7 +513,7 @@ export default {
           await env.BUSINESSES_KV.put("system:automation_enabled", String(body.enabled));
           return json({ ok: true, enabled: body.enabled });
         }
-        const automationMatch = url.pathname.match(/^\\/api\\/businesses\\/([a-z0-9-]{2,40})\\/automation$/);
+        const automationMatch = url.pathname.match(/^\/api\/businesses\/([a-z0-9-]{2,40})\/automation$/);
         if (automationMatch && request.method === "PUT") {
           const id = automationMatch[1];
           if (!ids.includes(id)) return json({ ok: false, error: "No se encontró ese negocio." }, 404);
@@ -824,8 +824,6 @@ export default {
     }
     async function loadBusinesses() {
       const data = await adminRequest("/api/businesses");
-
-      await refreshAutomationControls();
       adminBusinesses = data.businesses;
       businessList.replaceChildren();
       for (const b of adminBusinesses) {
@@ -839,6 +837,7 @@ export default {
         fillBusiness(adminBusinesses.find(b => b.id === businessList.value));
         await refreshAutomationControls();
       } else { businessList.disabled = true; fillBusiness(null); }
+      await refreshAutomationControls();
     }
     document.getElementById("adminLogin").addEventListener("click", async () => {
       adminStatus.textContent = "Comprobando acceso...";
