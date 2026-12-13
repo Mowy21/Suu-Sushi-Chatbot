@@ -505,7 +505,7 @@ export default {
         }
 
         if (url.pathname === "/api/ycloud/events" && request.method === "GET") {
-          const listed = await env.BUSINESSES_KV.list({ prefix: "ycloud:event:", limit: 25 });
+          const listed = await env.BUSINESSES_KV.list({ prefix: "ycloud:event:", limit: 1000 });
           const events = [];
           for (const key of listed.keys || []) {
             const stored = await env.BUSINESSES_KV.get(key.name, "json");
