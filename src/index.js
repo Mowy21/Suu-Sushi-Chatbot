@@ -174,7 +174,37 @@ function buildSystemPrompt(business) {
 - Si el cliente ya dio un dato, no lo vuelvas a pedir. Mantén el pedido y sus detalles en contexto.
 - Cuando necesites la ubicación, di exactamente: «¡Perfecto! Para continuar, envíame tu ubicación. Así podremos verificar el costo del delivery según tu zona». No digas «¿cuál es tu ubicación para el delivery en Lima Sur?» ni menciones que el equipo confirmará el costo. Al recibir una ubicación o dirección, no calcules el delivery; indica brevemente que recibiste la ubicación y que continuarán con la coordinación. El sistema enviará una notificación interna al personal.
 - No confirmes pedido, pago ni envío. La confirmación final corresponde al personal.` : "";
-  return CORE_PROMPT + "\\n\\nINFORMACIÓN DEL NEGOCIO\\n- Nombre: " + business.name + ".\\n- Tipo de negocio: " + business.type + ".\\n\\nINFORMACIÓN Y REGLAS ESPECÍFICAS:\\n" + business.knowledge + catalog + purchaseWorkflow + "\\n\\nResponde usando únicamente la información de este negocio. Si falta un dato, no lo inventes; indica que debe confirmarlo el equipo.";
+  const basePrompt = CORE_PROMPT + "\\n\\nINFORMACIÓN DEL NEGOCIO\\n- Nombre: " + business.name + ".\\n- Tipo de negocio: " + business.type + ".\\n\\nINFORMACIÓN Y REGLAS ESPECÍFICAS:\\n" + business.knowledge + catalog + purchaseWorkflow + "\\n\\nResponde usando únicamente la información de este negocio. Si falta un dato, no lo inventes; indica que debe confirmarlo el equipo.";
+  return basePrompt + (business.id === "dyson-store" ? `\\n\\nMEMORIA Y CIERRE DE VENTA DE DYSON STORE
+- Usa el historial persistente como memoria. Conserva producto, cantidad, precio, adelanto, saldo y datos ya proporcionados; no vuelvas a preguntar lo mismo.
+- Calcula el saldo solo con importes confirmados: precio total menos adelanto. No adivines precios ni importes.
+- El adelanto estándar es S/15.00 y se descuenta del total, salvo condición distinta confirmada en el catálogo.
+- El saldo contra entrega solo se afirma cuando esa modalidad esté confirmada para el producto y destino.
+- SHALOM: comunica 24 a 72 horas como estimado, nunca como garantía.
+- Solicita únicamente los datos que falten. No inventes ni reutilices códigos de producto, destino o agencia.
+- Si el cliente reporta un pago, indícale que el personal verificará el abono. No afirmes que fue recibido ni confirmado sin validación humana.
+- Tras la confirmación humana del adelanto termina la intervención automática. El personal gestiona SHALOM, despacho, voucher, códigos y seguimiento.
+- No guardes ni repitas el DNI completo en la memoria conversacional.
+` : "");
+}
+
+function sanitizeDysonHistory(items) {
+  return (Array.isArray(items) ? items : [])
+    .filter(item => item && ["user", "model"].includes(item.role) && typeof item.text === "string")
+    .slice(-20)
+    .map(item => ({ role: item.role, text: item.text.slice(0, 2000).replace(/\\b\\d{8}\\b/g, "[DNI oculto]") }));
+}
+
+function buildDysonOrderMemory(history) {
+  const transcript = history.map(item => item.role + ": " + item.text).join("\\n").slice(-9000);
+  const normalized = transcript.normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").toLowerCase();
+  let stage = "consulta";
+  if (/\\b(quiero|deseo|separar|comprar|pedido|llevar)\\b/.test(normalized)) stage = "interesado";
+  if (/nombre completo|dni|numero de celular|destino|agencia de shalom/.test(normalized)) stage = "datos_pendientes";
+  if (/yape|plin|transferencia|adelanto de s\\/?\\s*15|realizar el adelanto/.test(normalized)) stage = "esperando_adelanto";
+  if (/ya pague|ya realice el pago|te envie el comprobante|adjunto el comprobante|pago realizado/.test(normalized)) stage = "adelanto_reportado";
+  return { stage, transcript, updatedAt: new Date().toISOString(),
+    policy: "El pago reportado no equivale a pago confirmado. El personal verifica el adelanto y gestiona todo lo posterior." };
 }
 
 async function classifyDeliveryLocationMessage(message, apiKey) {
@@ -531,7 +561,19 @@ export default {
         }
 
         if (url.pathname === "/api/automation/diagnostics" && request.method === "GET") {
-          const globalEnabled = await getGlobalAutomationEnabled(env);
+          let persistentHistory = null;
+        let memoryKey = null;
+        if (business.id === "dyson-store") {
+          const conversationId = String(body.conversationId || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 80);
+          if (!conversationId) return json({ ok: false, error: "Falta el identificador de conversación." }, 400);
+          memoryKey = "dyson:conversation:" + conversationId;
+          const saved = await env.BUSINESSES_KV.get(memoryKey, "json");
+          persistentHistory = sanitizeDysonHistory(saved?.history || []);
+          persistentHistory.push({ role: "user", text: message.replace(/\\b\\d{8}\\b/g, "[DNI oculto]").slice(0, 2000) });
+          persistentHistory = persistentHistory.slice(-20);
+        }
+
+        const globalEnabled = await getGlobalAutomationEnabled(env);
           const businesses = [];
           for (const id of ids) {
             const business = await env.BUSINESSES_KV.get("business:" + id, "json");
@@ -653,7 +695,7 @@ export default {
 
         const globalEnabled = await getGlobalAutomationEnabled(env);
         const businessEnabled = await getBusinessAutomationEnabled(env, business);
-        if (!shouldAutomationRespond(globalEnabled, businessEnabled)) {
+        if (!shouldAutomationRespond(globalEnabled, businessEnabled) && body.testMode !== true) {
           return json({
             ok: true,
             blocked: true,
@@ -679,11 +721,9 @@ export default {
             body: JSON.stringify({
               system_instruction: { parts: [{ text: buildSystemPrompt(business) }] },
               contents: [
-                ...(Array.isArray(body.history) ? body.history : [])
-                  .filter(item => item && ["user", "model"].includes(item.role) && typeof item.text === "string")
-                  .slice(-12)
+                ...(business.id === "dyson-store" ? persistentHistory : sanitizeDysonHistory(body.history || []).slice(-12))
                   .map(item => ({ role: item.role, parts: [{ text: item.text.slice(0, 2000) }] })),
-                { role: "user", parts: [{ text: message }] }
+                ...(business.id === "dyson-store" ? [] : [{ role: "user", parts: [{ text: message }] }])
               ],
               generationConfig: { temperature: 0.4, maxOutputTokens: 350 }
             })
@@ -772,10 +812,16 @@ export default {
           (business.id === "dyson-store" ? "dyson-alert-7k9p2x-m4v8q6-t3n5" : "");
         let notificationSent = null;
         let notificationError = null;
-        if (notificationReason) {
+        if (notificationReason && body.testMode !== true) {
           const notificationResult = await sendBusinessAttentionNotification(notificationTopic, business.name);
           notificationSent = notificationResult.ok;
           notificationError = notificationResult.error || null;
+        }
+
+        if (business.id === "dyson-store" && memoryKey) {
+          const completedHistory = [...persistentHistory, { role: "model", text: reply }].slice(-20);
+          const memory = buildDysonOrderMemory(completedHistory);
+          await env.BUSINESSES_KV.put(memoryKey, JSON.stringify({ businessId: business.id, history: completedHistory, memory }), { expirationTtl: 2592000 });
         }
 
         return json({ ok: true, businessId: business.id, reply, media, notificationSent, notificationReason, notificationError });
@@ -818,7 +864,7 @@ button{border:1px solid #f4f6fa;background:#f4f6fa;color:#090c11;border-radius:1
 <div class="form-grid"><div><label for="businessId">ID del negocio</label><input id="businessId" placeholder="mi-negocio"></div><div><label for="businessName">Nombre</label><input id="businessName" placeholder="Nombre del negocio"></div><div><label for="businessType">Tipo de negocio</label><input id="businessType" placeholder="Ej.: tienda de tecnología"></div><div><label for="businessNotificationTopic">Tópico ntfy (opcional)</label><input id="businessNotificationTopic" placeholder="nombre-unico-del-negocio"></div>
 <div class="full"><label for="businessPhoneNumberId">Phone Number ID de YCloud</label><input id="businessPhoneNumberId" placeholder="Se añadirá después de conectar YCloud"><small>Identificador del número empresarial, no el número del cliente.</small></div><div class="full"><label for="businessKnowledge">Información y reglas del negocio</label><textarea id="businessKnowledge" rows="7"></textarea></div><div class="full"><label for="businessCatalog">Catálogo de productos y precios (opcional)</label><textarea id="businessCatalog" rows="8" placeholder="Producto — Categoría — Precio&#10;Ej.: Olla arrocera — Hogar — S/79"></textarea><small>Un producto por línea. Máximo 60 000 caracteres.</small></div><div class="full"><label for="businessMedia">Imágenes (JSON opcional)</label><textarea id="businessMedia" rows="5" placeholder='{"base":"https://.../","files":{"carta1":["Carta","carta.jpg"]}}'></textarea></div></div>
 <button id="saveBusiness" type="button">Guardar cambios</button><p id="saveStatus" role="status"></p><small>Los cambios se guardan en Cloudflare KV. El ID de un negocio existente no se puede cambiar.</small></div></section>
-<section class="section"><div class="section-head"><div><h2>Laboratorio de conversaciones</h2><p class="section-sub">Prueba las respuestas de Gemini sin enviar mensajes a WhatsApp.</p></div><div class="eyebrow">TEST ENVIRONMENT</div></div><form id="form"><label for="chatBusiness">Probar atención de</label><select id="chatBusiness"></select><input id="message" placeholder="Escribe un mensaje de prueba..." maxlength="2000" required><button id="send" type="submit">Enviar mensaje</button><button id="reset" type="button">Nueva conversación</button></form><div style="margin-top:24px"><h3 class="conversation-title">Conversación</h3><div id="result" class="conversation">Aquí aparecerá la conversación con Gemini.</div></div><small>Memoria temporal: conserva los últimos mensajes mientras esta página permanezca abierta. Al recargar, comienza de nuevo. Todavía no está conectado a WhatsApp.</small></section><footer class="eyebrow" style="text-align:center;margin-top:28px">MULTIBOT · ADMIN CONSOLE</footer></main>
+<section class="section"><div class="section-head"><div><h2>Laboratorio de conversaciones</h2><p class="section-sub">Prueba las respuestas de Gemini sin enviar mensajes a WhatsApp.</p></div><div class="eyebrow">TEST ENVIRONMENT</div></div><form id="form"><label for="chatBusiness">Probar atención de</label><select id="chatBusiness"></select><input id="message" placeholder="Escribe un mensaje de prueba..." maxlength="2000" required><button id="send" type="submit">Enviar mensaje</button><button id="reset" type="button">Nueva conversación</button></form><div style="margin-top:24px"><h3 class="conversation-title">Conversación</h3><div id="result" class="conversation">Aquí aparecerá la conversación con Gemini.</div></div><small>Dyson Store: memoria persistente de prueba en Cloudflare KV por conversación (30 días). Las pruebas no envían WhatsApp ni notificaciones. La automatización real sigue pausada.</small></section><footer class="eyebrow" style="text-align:center;margin-top:28px">MULTIBOT · ADMIN CONSOLE</footer></main>
   <script>
     const form = document.getElementById("form");
     const input = document.getElementById("message");
@@ -826,7 +872,7 @@ button{border:1px solid #f4f6fa;background:#f4f6fa;color:#090c11;border-radius:1
     const send = document.getElementById("send");
     const reset = document.getElementById("reset");
     const chatBusiness = document.getElementById("chatBusiness");
-    const history = [];
+    const history = [];\n    let conversationId = (typeof crypto !== "undefined" && crypto.randomUUID) ? crypto.randomUUID() : ("test-" + Date.now() + "-" + Math.random().toString(36).slice(2));
     fetch("/businesses").then(r => r.json()).then(data => {
       chatBusiness.replaceChildren();
       for (const b of (data.businesses || [])) {
@@ -1077,7 +1123,7 @@ button{border:1px solid #f4f6fa;background:#f4f6fa;color:#090c11;border-radius:1
         const response = await fetch("/chat", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ businessId: chatBusiness.value || "suu-sushi", message, history: history.slice(0, -1) })
+          body: JSON.stringify({ businessId: chatBusiness.value || "suu-sushi", message, history: history.slice(0, -1), conversationId, testMode: true })
         });
         const data = await response.json();
         if (!response.ok || !data.ok) {
