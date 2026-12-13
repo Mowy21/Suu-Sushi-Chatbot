@@ -351,7 +351,9 @@ export default {
         const isCartaMedia = media.length > 0 && media.every(item => /^carta/i.test(item.label));
 
         // Para solicitudes de carta con imágenes de carta configuradas, usar una respuesta fija y breve.
-        if (isCartaRequest && isCartaMedia) {
+        if (media.length >= 8) {
+          reply = "¡Claro! Aquí tienes nuestras opciones. ¿Cuál te interesa?";
+        } else if (isCartaRequest && isCartaMedia) {
           reply = "¡Claro! Aquí tienes nuestra carta. ¿Cuál te interesa?";
         }
 
