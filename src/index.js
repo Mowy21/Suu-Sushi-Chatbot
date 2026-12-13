@@ -314,15 +314,17 @@ export default {
       return new Response("Verificación no autorizada.", { status: 403 });
     }
 
-    // Webhook de eventos de Kapso. Por ahora valida autenticidad y formato;
-    // el procesamiento de mensajes y las respuestas se conectarán en el siguiente paso.
+    // Webhook de Kapso: valida firma y registra solo metadatos, nunca el contenido privado.
     if (url.pathname === "/webhook/kapso" && request.method === "POST") {
       if (!env.KAPSO_WEBHOOK_SECRET) {
+        console.error("kapso_webhook_missing_secret");
         return json({ ok: false, error: "Falta configurar KAPSO_WEBHOOK_SECRET en Cloudflare." }, 503);
       }
 
       const rawBody = await request.text();
       const signature = request.headers.get("x-webhook-signature") || "";
+      const eventHeader = request.headers.get("x-webhook-event") || null;
+      const batchHeader = request.headers.get("x-webhook-batch") || null;
       const validSignature = await verifyKapsoWebhookSignature(
         rawBody,
         signature,
@@ -330,6 +332,12 @@ export default {
       );
 
       if (!validSignature) {
+        console.warn("kapso_webhook_rejected", {
+          signaturePresent: Boolean(signature),
+          bodyLength: rawBody.length,
+          eventHeader,
+          batchHeader
+        });
         return json({ ok: false, error: "Firma de Kapso no válida." }, 401);
       }
 
@@ -337,20 +345,52 @@ export default {
       try {
         payload = JSON.parse(rawBody);
       } catch {
+        console.warn("kapso_webhook_invalid_json", { bodyLength: rawBody.length });
         return json({ ok: false, error: "El webhook no contiene JSON válido." }, 400);
       }
 
-      const eventName = request.headers.get("x-webhook-event") || payload.event || null;
-      const isBatch = request.headers.get("x-webhook-batch") === "true" || payload.batch === true;
+      const eventName = eventHeader || payload.event || payload.type || null;
+      const isBatch = batchHeader === "true" || payload.batch === true;
       const events = isBatch && Array.isArray(payload.data) ? payload.data.length : 1;
+      const dataKeys = payload.data && typeof payload.data === "object"
+        ? Object.keys(payload.data).slice(0, 20)
+        : [];
+      const messageLike = (item) => {
+        if (!item || typeof item !== "object") return null;
+        const candidate = item.message && typeof item.message === "object" ? item.message : item;
+        return {
+          keys: Object.keys(candidate).slice(0, 20),
+          hasTextField: typeof candidate.text === "string" ||
+            typeof candidate.body === "string" ||
+            typeof candidate.content === "string",
+          hasLocationField: Boolean(candidate.location),
+          hasMediaField: Boolean(candidate.media || candidate.image || candidate.document)
+        };
+      };
+      const samples = Array.isArray(payload.data)
+        ? payload.data.slice(0, 3).map(messageLike)
+        : [messageLike(payload.data || payload)];
+
+      console.log("kapso_webhook_received", {
+        signatureValid: true,
+        bodyLength: rawBody.length,
+        event: eventName,
+        batch: isBatch,
+        eventsReceived: events,
+        payloadKeys: Object.keys(payload).slice(0, 20),
+        dataKeys,
+        samples
+      });
 
       return json({
         ok: true,
         received: true,
         provider: "kapso",
+        signatureValid: true,
         event: eventName,
         batch: isBatch,
-        eventsReceived: events
+        eventsReceived: events,
+        payloadKeys: Object.keys(payload).slice(0, 20)
       });
     }
 
