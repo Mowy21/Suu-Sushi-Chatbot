@@ -429,6 +429,28 @@ function extractYCloudReferral(event, inbound) {
   return Object.keys(referral).length ? referral : null;
 }
 
+// Convierte los datos del anuncio en contexto explícito para Gemini.
+// La referencia puede identificar una campaña amplia, no necesariamente el producto exacto.
+function buildAdReferralPrompt(referral) {
+  if (!referral || typeof referral !== "object") return "";
+  const fields = [
+    ["Título del anuncio", referral.headline],
+    ["Texto del anuncio", referral.body],
+    ["ID del anuncio", referral.source_id],
+    ["Enlace del anuncio", referral.source_url],
+    ["Tipo de medio", referral.media_type],
+    ["Texto de origen", referral.source_type]
+  ].filter(([, value]) => typeof value === "string" && value.trim());
+  if (!fields.length) return "";
+  return "\\n\\nCONTEXTO DEL ANUNCIO DE META (INFORMACIÓN DE REFERENCIA):\\n" +
+    fields.map(([label, value]) => label + ": " + value.slice(0, 1500)).join("\\n") +
+    "\\nInstrucciones para usar este contexto:\\n" +
+    "- El cliente inició la conversación desde este anuncio. Tenlo en cuenta incluso si solo escribe «hola», «quiero esto» o «más información».\\n" +
+    "- Usa el título y el texto para entender qué campaña o categoría le interesó y responde de forma contextual, sin pedirle que repita el origen de su consulta.\\n" +
+    "- No afirmes que conoces el producto exacto si el anuncio muestra una campaña general o un catálogo amplio. En ese caso, explica brevemente qué anuncia y pregunta qué producto o categoría desea consultar.\\n" +
+    "- No inventes productos, precios, características, promociones ni disponibilidad que no estén en el catálogo del negocio.";
+}
+
 async function identifyYCloudBusiness(env, event) {
   const inbound = event && event.whatsappInboundMessage;
   if (!inbound || typeof inbound !== "object") return null;
@@ -551,6 +573,24 @@ export default {
             payload: event
           }), { expirationTtl: 604800 });
           if (routing) {
+            // Conserva el último anuncio asociado al cliente para usarlo como contexto
+            // en las siguientes consultas de Gemini, aunque los mensajes posteriores
+            // ya no incluyan la referencia publicitaria.
+            if (routing.businessId === "dyson-store" && routing.referral && routing.customerPhone) {
+              const customerKey = normalizeYCloudPhone(routing.customerPhone);
+              if (customerKey) {
+                await env.BUSINESSES_KV.put(
+                  "dyson:ad-context:" + customerKey,
+                  JSON.stringify({
+                    businessId: routing.businessId,
+                    customerPhone: customerKey,
+                    referral: routing.referral,
+                    capturedAt: new Date().toISOString()
+                  }),
+                  { expirationTtl: 2592000 }
+                );
+              }
+            }
             console.log("YCloud mensaje identificado:", routing.businessName,
               "cliente:", routing.customerPhone, "tipo:", routing.messageType);
           } else if (event.type === "whatsapp.inbound_message.received") {
@@ -753,7 +793,17 @@ export default {
         let persistentMemory = null;
         let memoryKey = null;
         let savedConversationState = null;
+        let adReferralPrompt = "";
         if (business.id === "dyson-store") {
+          // El sistema de atención debe enviar customerPhone al endpoint /chat.
+          // Se recupera el anuncio guardado por el webhook para este cliente.
+          const customerPhone = normalizeYCloudPhone(body.customerPhone);
+          if (customerPhone) {
+            const adContext = await env.BUSINESSES_KV.get("dyson:ad-context:" + customerPhone, "json");
+            if (adContext?.businessId === "dyson-store") {
+              adReferralPrompt = buildAdReferralPrompt(adContext.referral);
+            }
+          }
           const conversationId = String(body.conversationId || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 80);
           if (!conversationId) return json({ ok: false, error: "Falta el identificador de conversación." }, 400);
           memoryKey = "dyson:conversation:" + conversationId;
@@ -836,7 +886,7 @@ export default {
               "x-goog-api-key": env.GEMINI_API_KEY
             },
             body: JSON.stringify({
-              system_instruction: { parts: [{ text: buildSystemPrompt(business) + (business.id === "dyson-store" && persistentMemory ? "\n\nESTADO ESTRUCTURADO DE LA VENTA:\n" + JSON.stringify({ stage: persistentMemory.stage, updatedAt: persistentMemory.updatedAt, policy: persistentMemory.policy }) : "") + (business.id === "dyson-store" && savedConversationState?.summaryAwaitingConfirmation ? "\n\nRESUMEN PENDIENTE DE CONFIRMACIÓN:\n" + String(savedConversationState.pendingSummary || "") + "\nEl cliente aún no ha confirmado. Atiende correcciones o dudas, actualiza el resumen y solicita confirmación. No transfieras todavía." : "") }] },
+              system_instruction: { parts: [{ text: buildSystemPrompt(business) + adReferralPrompt + (business.id === "dyson-store" && persistentMemory ? "\n\nESTADO ESTRUCTURADO DE LA VENTA:\n" + JSON.stringify({ stage: persistentMemory.stage, updatedAt: persistentMemory.updatedAt, policy: persistentMemory.policy }) : "") + (business.id === "dyson-store" && savedConversationState?.summaryAwaitingConfirmation ? "\n\nRESUMEN PENDIENTE DE CONFIRMACIÓN:\n" + String(savedConversationState.pendingSummary || "") + "\nEl cliente aún no ha confirmado. Atiende correcciones o dudas, actualiza el resumen y solicita confirmación. No transfieras todavía." : "") }] },
               contents: [
                 ...(business.id === "dyson-store" ? persistentHistory : sanitizeDysonHistory(body.history || []).slice(-12))
                   .map(item => ({ role: item.role, parts: [{ text: item.text.slice(0, 2000) }] })),
