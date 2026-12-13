@@ -407,6 +407,28 @@ function normalizeYCloudPhone(value) {
   return String(value || "").replace(/\D/g, "");
 }
 
+// Conserva solo los campos útiles del anuncio Click-to-WhatsApp.
+// Se aceptan variantes de ubicación para tolerar diferencias de esquema del proveedor.
+function extractYCloudReferral(event, inbound) {
+  const candidates = [
+    inbound?.referral,
+    inbound?.context?.referral,
+    event?.referral
+  ];
+  const source = candidates.find(item => item && typeof item === "object");
+  if (!source) return null;
+  const fields = ["source_type", "source_id", "source_url", "headline", "body",
+    "media_type", "image_url", "video_url", "thumbnail_url", "ctwa_clid"];
+  const referral = {};
+  for (const field of fields) {
+    const value = source[field];
+    if (typeof value === "string" && value.trim()) {
+      referral[field] = value.trim().slice(0, field.endsWith("_url") ? 1500 : 1000);
+    }
+  }
+  return Object.keys(referral).length ? referral : null;
+}
+
 async function identifyYCloudBusiness(env, event) {
   const inbound = event && event.whatsappInboundMessage;
   if (!inbound || typeof inbound !== "object") return null;
@@ -442,7 +464,8 @@ async function identifyYCloudBusiness(env, event) {
     customerPhone: inbound.from || "",
     customerName: inbound.customerProfile?.name || "",
     messageType: inbound.type || "unknown",
-    messageText: inbound.type === "text" ? (inbound.text?.body || "") : ""
+    messageText: inbound.type === "text" ? (inbound.text?.body || "") : "",
+    referral: extractYCloudReferral(event, inbound)
   };
 }
 
@@ -596,7 +619,8 @@ export default {
                 customerName: stored.inbound.customerName,
                 businessPhone: stored.inbound.businessPhone,
                 messageType: stored.inbound.messageType,
-                messageText: stored.inbound.messageText
+                messageText: stored.inbound.messageText,
+                referral: stored.inbound.referral || null
               } : null
             });
           }
@@ -1170,6 +1194,17 @@ button{border:1px solid #f4f6fa;background:#f4f6fa;color:#090c11;border-radius:1
             lines.push("IDENTIFICADO: " + item.businessName + " (" + item.businessId + ")");
             lines.push("Cliente: " + (item.inbound?.customerPhone || "No disponible"));
             lines.push("Mensaje: " + (item.inbound?.messageText || "[" + (item.inbound?.messageType || "sin texto") + "]"));
+            if (item.inbound?.referral) {
+              const ad = item.inbound.referral;
+              lines.push("ORIGEN: anuncio de Meta / referencia publicitaria detectada");
+              if (ad.headline) lines.push("Título del anuncio: " + ad.headline);
+              if (ad.body) lines.push("Texto del anuncio: " + ad.body);
+              if (ad.source_id) lines.push("ID del anuncio: " + ad.source_id);
+              if (ad.source_url) lines.push("Enlace del anuncio: " + ad.source_url);
+              if (ad.media_type) lines.push("Medio del anuncio: " + ad.media_type);
+            } else {
+              lines.push("ORIGEN: no llegó referencia publicitaria en este evento.");
+            }
           } else if (item.routingStatus === "unmatched") {
             lines.push("SIN COINCIDENCIA: revisa WABA ID y número empresarial.");
           } else {
