@@ -490,7 +490,7 @@ export default {
           const id = String(body.id || "").trim().toLowerCase();
           if (!validBusiness(body, id)) return json({ ok: false, error: "Completa ID, nombre, tipo e información. El ID debe usar letras minúsculas, números o guiones." }, 400);
           if (ids.includes(id)) return json({ ok: false, error: "Ya existe un negocio con ese ID." }, 409);
-          const business = { id, name: body.name.trim(), type: body.type.trim(), knowledge: body.knowledge, catalog: typeof body.catalog === "string" ? body.catalog : "", media: body.media && typeof body.media === "object" ? body.media : null, notificationTopic: typeof body.notificationTopic === "string" ? body.notificationTopic.trim() : "" };
+          const business = { id, name: body.name.trim(), type: body.type.trim(), knowledge: body.knowledge, catalog: typeof body.catalog === "string" ? body.catalog : "", media: body.media && typeof body.media === "object" ? body.media : null, notificationTopic: typeof body.notificationTopic === "string" ? body.notificationTopic.trim() : "", whatsappPhoneNumberId: typeof body.whatsappPhoneNumberId === "string" ? body.whatsappPhoneNumberId.trim() : "" };
           await env.BUSINESSES_KV.put("business:" + id, JSON.stringify(business));
           await env.BUSINESSES_KV.put("businesses:index", JSON.stringify([...ids, id]));
           return json({ ok: true, business });
@@ -501,7 +501,7 @@ export default {
           if (!ids.includes(id)) return json({ ok: false, error: "No se encontró ese negocio." }, 404);
           const body = await request.json();
           if (!validBusiness(body, id)) return json({ ok: false, error: "Nombre, tipo e información son obligatorios. Máximo 30 000 caracteres de información." }, 400);
-          const business = { id, name: body.name.trim(), type: body.type.trim(), knowledge: body.knowledge, catalog: typeof body.catalog === "string" ? body.catalog : "", media: body.media && typeof body.media === "object" ? body.media : null, notificationTopic: typeof body.notificationTopic === "string" ? body.notificationTopic.trim() : "" };
+          const business = { id, name: body.name.trim(), type: body.type.trim(), knowledge: body.knowledge, catalog: typeof body.catalog === "string" ? body.catalog : "", media: body.media && typeof body.media === "object" ? body.media : null, notificationTopic: typeof body.notificationTopic === "string" ? body.notificationTopic.trim() : "", whatsappPhoneNumberId: typeof body.whatsappPhoneNumberId === "string" ? body.whatsappPhoneNumberId.trim() : "" };
           await env.BUSINESSES_KV.put("business:" + id, JSON.stringify(business));
           return json({ ok: true, business });
         }
@@ -668,7 +668,7 @@ export default {
         <button id="newBusiness" type="button" style="background:#71877d">Crear negocio nuevo</button>
         <label for="businessId">ID (ej.: mi-negocio)</label><input id="businessId" placeholder="mi-negocio">
         <label for="businessName">Nombre</label><input id="businessName" placeholder="Nombre del negocio">
-        <label for="businessType">Tipo de negocio</label><input id="businessType" placeholder="Ej.: tienda de ropa">\n        <label for="businessNotificationTopic">Tópico ntfy para notificaciones (opcional)</label><input id="businessNotificationTopic" placeholder="Ej.: nombre-unico-del-negocio">\n        <small>Usa un tópico distinto por negocio. Si lo dejas vacío, no se enviarán notificaciones.</small>
+        <label for="businessType">Tipo de negocio</label><input id="businessType" placeholder="Ej.: tienda de ropa">\n        <label for="businessNotificationTopic">Tópico ntfy para notificaciones (opcional)</label><input id="businessNotificationTopic" placeholder="Ej.: nombre-unico-del-negocio">\n        <label for="businessPhoneNumberId">Identificador del número de WhatsApp en YCloud (cuando esté conectado)</label><input id="businessPhoneNumberId" placeholder="Se añadirá después de conectar YCloud">\n        <small>No introduzcas el número telefónico del cliente. Este campo identifica el número empresarial receptor.</small>\n        <small>Usa un tópico distinto por negocio. Si lo dejas vacío, no se enviarán notificaciones.</small>
         <label for="businessKnowledge">Información y reglas del negocio</label><textarea id="businessKnowledge" rows="7" style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #b9d9cc;border-radius:9px;font:14px Arial"></textarea>
         <label for="businessCatalog">Catálogo de productos y precios (opcional)</label><textarea id="businessCatalog" rows="10" placeholder="Producto — Categoría — Precio&#10;Ej.: Olla arrocera — Hogar — S/79" style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #b9d9cc;border-radius:9px;font:14px Arial"></textarea>
         <small>Un producto por línea. Puedes pegar aquí el catálogo completo. Máximo 60 000 caracteres.</small>
@@ -759,7 +759,7 @@ export default {
       document.getElementById("businessId").value = b ? b.id : "";
       document.getElementById("businessId").disabled = Boolean(b);
       document.getElementById("businessName").value = b ? b.name : "";
-      document.getElementById("businessType").value = b ? b.type : "";\n      document.getElementById("businessNotificationTopic").value = b && b.notificationTopic ? b.notificationTopic : (b && b.id === "dyson-store" ? "dyson-alert-7k9p2x-m4v8q6-t3n5" : "");
+      document.getElementById("businessType").value = b ? b.type : "";\n      document.getElementById("businessNotificationTopic").value = b && b.notificationTopic ? b.notificationTopic : (b && b.id === "dyson-store" ? "dyson-alert-7k9p2x-m4v8q6-t3n5" : "");\n      document.getElementById("businessPhoneNumberId").value = b && b.whatsappPhoneNumberId ? b.whatsappPhoneNumberId : "";
       document.getElementById("businessKnowledge").value = b ? b.knowledge : "";
       document.getElementById("businessCatalog").value = b && typeof b.catalog === "string" ? b.catalog : "";
       document.getElementById("businessMedia").value = b && b.media ? JSON.stringify(b.media, null, 2) : "";
@@ -794,7 +794,7 @@ export default {
       status.textContent = "Enviando información a Cloudflare KV...";
       try {
         const id = document.getElementById("businessId").value.trim().toLowerCase();
-        const body = { id, name: document.getElementById("businessName").value, type: document.getElementById("businessType").value, notificationTopic: document.getElementById("businessNotificationTopic").value.trim(), knowledge: document.getElementById("businessKnowledge").value, catalog: document.getElementById("businessCatalog").value, media: null };
+        const body = { id, name: document.getElementById("businessName").value, type: document.getElementById("businessType").value, notificationTopic: document.getElementById("businessNotificationTopic").value.trim(), whatsappPhoneNumberId: document.getElementById("businessPhoneNumberId").value.trim(), knowledge: document.getElementById("businessKnowledge").value, catalog: document.getElementById("businessCatalog").value, media: null };
         const mediaText = document.getElementById("businessMedia").value.trim();
         if (mediaText) body.media = JSON.parse(mediaText);
         const path = editingId ? "/api/businesses/" + editingId : "/api/businesses";
