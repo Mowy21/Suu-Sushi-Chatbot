@@ -138,7 +138,20 @@ function buildSystemPrompt(business) {
   const catalog = typeof business.catalog === "string" && business.catalog.trim()
     ? "\n\nCATÁLOGO DE PRODUCTOS Y PRECIOS:\n" + business.catalog + "\n\nUsa este catálogo para responder consultas sobre productos y precios. No inventes productos, precios ni características. La presencia de un producto en el catálogo no garantiza stock; el equipo debe confirmar disponibilidad."
     : "";
-  const purchaseWorkflow = business.id === "dyson-store" ? `\n\nPROCESO DE COMPRA DE DYSON STORE (EXCLUSIVO DE ESTE NEGOCIO)\n- Dyson Store realiza únicamente envíos a domicilio. Nunca ofrezcas ni preguntes por recojo en tienda.\n- Cuando el cliente diga que quiere comprar un producto, inicia inmediatamente este flujo, sin volver a preguntarle si desea conocer detalles o coordinar la compra.\n- Sigue este orden, haciendo UNA sola pregunta por mensaje y esperando la respuesta antes de avanzar:\n  1. Si aún no tienes su nombre, pregunta: "¡Perfecto! ¿Me brinda su nombre para continuar, por favor?"\n  2. Después de recibir el nombre, pregunta: "¿Qué método de pago utilizará?"\n  3. Después de recibir el método de pago, pregunta: "¿Me brinda su ubicación, por favor, para coordinar el envío?"\n  4. Después de recibir la ubicación, resume brevemente el producto, precio, nombre, método de pago y ubicación, y comunica que con esos datos el personal de Dyson Store continuará la coordinación para cerrar la venta.\n- Ejemplo: "Quiero el Funko de Luffy" → pedir nombre; nombre recibido → preguntar método de pago; "Yape" → pedir ubicación; ubicación recibida → cerrar recopilación y pasar al equipo.\n- Si el cliente ya proporcionó algún dato, no lo vuelvas a pedir; continúa con el siguiente dato pendiente.\n- Mantén el producto elegido y su precio en el contexto. No inventes métodos de pago aceptados, costo de envío, stock ni tiempos de entrega.\n- No confirmes que el pedido, pago o envío están aprobados. La disponibilidad y coordinación final corresponden al personal.\n- Cuando recibas la ubicación, indica brevemente que el equipo continuará la coordinación. El sistema enviará un aviso interno al personal; no menciones detalles técnicos ni afirmes que el pedido está confirmado.` : "";
+  const purchaseWorkflow = business.id === "dyson-store" ? `\n\nPROCESO DE COMPRA DE DYSON STORE (EXCLUSIVO DE ESTE NEGOCIO)
+- Dyson Store realiza únicamente envíos a domicilio. Nunca ofrezcas ni preguntes por recojo en tienda.
+- Cuando el cliente diga que quiere comprar un producto, inicia inmediatamente este flujo.
+- Sigue este orden, haciendo UNA sola pregunta por mensaje: primero nombre, después método de pago, después ubicación.
+- Si el cliente ya proporcionó algún dato, no lo vuelvas a pedir; conserva el producto y todos los datos en contexto.
+- No inventes costo de envío, stock ni tiempos. No confirmes que el pedido, pago o envío están aprobados.
+- Al recibir la ubicación, indica brevemente que el personal continuará la coordinación. El sistema enviará un aviso interno; no menciones detalles técnicos.` : business.id === "suu-sushi" ? `\n\nPROCESO DE PEDIDO DE SUU SUSHI (EXCLUSIVO DE ESTE NEGOCIO)
+- La galería inicial ya muestra las opciones disponibles. Después de mostrarla, no vuelvas a enviar imágenes ni enumeres todo el menú en esa conversación.
+- Ayuda al cliente a elegir con respuestas breves. Si elige una promo o combo, confirma qué incluye y su precio.
+- Para combos de makis, conserva las variedades elegidas y pregunta solo por las que falten.
+- Recopila los datos en este orden, una pregunta por mensaje: producto y detalles; nombre; método de pago (Yape, transferencia BCP o efectivo); ubicación de entrega.
+- Si el cliente ya dio un dato, no lo vuelvas a pedir. Mantén el pedido y sus detalles en contexto.
+- Al recibir la ubicación, no calcules el delivery. Indica que el equipo confirmará el costo y continuará la coordinación. El sistema enviará una notificación interna al personal.
+- No confirmes pedido, pago ni envío. La confirmación final corresponde al personal.` : "";
   return CORE_PROMPT + "\\n\\nINFORMACIÓN DEL NEGOCIO\\n- Nombre: " + business.name + ".\\n- Tipo de negocio: " + business.type + ".\\n\\nINFORMACIÓN Y REGLAS ESPECÍFICAS:\\n" + business.knowledge + catalog + purchaseWorkflow + "\\n\\nResponde usando únicamente la información de este negocio. Si falta un dato, no lo inventes; indica que debe confirmarlo el equipo.";
 }
 
@@ -168,19 +181,32 @@ async function sendBusinessAttentionNotification(topic) {
   }
 }
 
-function getMediaForMessage(message, business) {
+function getMediaForMessage(message, business, history = []) {
   if (!business?.media?.files) return [];
 
   const q = String(message || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   const files = business.media.files;
   const media = key => files[key] ? ({ label: files[key][0], url: business.media.base + files[key][1] }) : null;
   const clean = items => items.filter(Boolean);
-  const allPromos = clean(["explosion", "comboCrush", "sushiboom", "paMiNoMas", "fullMakis", "promo1y2"].map(media));
 
-  // Enviar imágenes solo cuando el cliente pide verlas, no por mencionar un producto.
+  if (business.id === "suu-sushi") {
+    // La galería completa se envía una sola vez por conversación.
+    const galleryAlreadySent = Array.isArray(history) && history.some(item =>
+      item && (item.role === "model" || item.role === "assistant") &&
+      Array.isArray(item.media) && item.media.length >= 8
+    );
+    if (galleryAlreadySent) return [];
+
+    // Interés en productos, menú, promociones o intención de hacer un pedido.
+    const productInterest = /\b(ped(?:ir|ido|ir[ií]a)|compr(?:ar|o|a)|quiero\s+(?:hacer\s+un\s+pedido|pedir|comprar)|productos?|qu[eé]\s+(?:tienen|ofrecen|venden)|qu[eé]\s+hay|carta|men[uú]|cat[aá]logo|promos?|promociones|ofertas|combos?|makis?|alitas|bebidas|sandui?inch|sushi|variedades|sabores|precios)\b/.test(q);
+    if (!productInterest) return [];
+
+    return clean(["carta1", "carta2", "explosion", "comboCrush", "sushiboom", "paMiNoMas", "fullMakis", "promo1y2"].map(media));
+  }
+
+  const allPromos = clean(["explosion", "comboCrush", "sushiboom", "paMiNoMas", "fullMakis", "promo1y2"].map(media));
   const wantsImages = /\b(muestr(?:a|ame|en)|ens[eé]ñ(?:a|ame|en)|quiero\s+ver|puedo\s+ver|me\s+(?:pasas|env[ií]as|muestras)|p[aá]same|env[ií]ame|manda(?:me)?|env[ií]a(?:me)?|comparte(?:me)?|ver\s+fotos?|ver\s+im[aá]genes?)\b/.test(q)
     || /\b(fotos?|im[aá]genes?)\b/.test(q);
-
   if (!wantsImages) return [];
 
   if (/combo\s*crush/.test(q)) return clean([media("comboCrush")]);
@@ -189,12 +215,8 @@ function getMediaForMessage(message, business) {
   if (/full\s*makis/.test(q)) return clean([media("fullMakis")]);
   if (/explosion/.test(q)) return clean([media("explosion")]);
   if (/promo(n|cion)?\s*[12]\b/.test(q)) return clean([media("promo1y2")]);
-
   if (/promos?|promociones|ofertas|combos/.test(q)) return allPromos;
-  if (/carta|variedades|sabores|makis|alitas|bebidas|precios|menu|cat[aá]logo/.test(q)) {
-    return clean([media("carta1"), media("carta2")]);
-  }
-
+  if (/carta|variedades|sabores|makis|alitas|bebidas|precios|menu/.test(q)) return clean([media("carta1"), media("carta2")]);
   return [];
 }
 
@@ -323,7 +345,7 @@ export default {
           .join("")
           .trim();
 
-        const media = getMediaForMessage(message, business);
+        const media = getMediaForMessage(message, business, body.history || []);
         const normalizedMessage = message.normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").toLowerCase();
         const isCartaRequest = /\\b(carta|menu)\\b/.test(normalizedMessage);
         const isCartaMedia = media.length > 0 && media.every(item => /^carta/i.test(item.label));
