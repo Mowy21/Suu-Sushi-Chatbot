@@ -686,6 +686,7 @@ export default {
         if (message.length > 2000) return json({ ok: false, error: "El mensaje es demasiado largo." }, 400);
 
         let persistentHistory = null;
+        let persistentMemory = null;
         let memoryKey = null;
         if (business.id === "dyson-store") {
           const conversationId = String(body.conversationId || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 80);
@@ -693,6 +694,7 @@ export default {
           memoryKey = "dyson:conversation:" + conversationId;
           const saved = await env.BUSINESSES_KV.get(memoryKey, "json");
           persistentHistory = sanitizeDysonHistory(saved?.history || []);
+          persistentMemory = saved?.memory || null;
           persistentHistory.push({ role: "user", text: message.replace(/\b\d{8}\b/g, "[DNI oculto]").slice(0, 2000) });
           persistentHistory = persistentHistory.slice(-20);
         }
@@ -723,7 +725,7 @@ export default {
               "x-goog-api-key": env.GEMINI_API_KEY
             },
             body: JSON.stringify({
-              system_instruction: { parts: [{ text: buildSystemPrompt(business) }] },
+              system_instruction: { parts: [{ text: buildSystemPrompt(business) + (business.id === "dyson-store" && persistentMemory ? "\n\nESTADO ESTRUCTURADO DE LA VENTA:\n" + JSON.stringify({ stage: persistentMemory.stage, updatedAt: persistentMemory.updatedAt, policy: persistentMemory.policy }) : "") }] },
               contents: [
                 ...(business.id === "dyson-store" ? persistentHistory : sanitizeDysonHistory(body.history || []).slice(-12))
                   .map(item => ({ role: item.role, parts: [{ text: item.text.slice(0, 2000) }] })),
