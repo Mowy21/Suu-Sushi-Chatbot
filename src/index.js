@@ -484,29 +484,10 @@ export default {
             businessId: routing?.businessId || null,
             businessName: routing?.businessName || null,
             routingStatus: routing ? "matched" : (event.type === "whatsapp.inbound_message.received" ? "unmatched" : "not_applicable"),
-            inbound: routing
+            inbound: routing,
+            payload: event
           }), { expirationTtl: 604800 });
           if (routing) {
-            // Memoria persistente por cliente: solo texto útil y sin DNI completo.
-            // No se activa Gemini ni se envía ninguna respuesta desde este webhook.
-            const customerKey = normalizeYCloudPhone(routing.customerPhone);
-            if (routing.businessId === "dyson-store" && customerKey && routing.messageText) {
-              const memoryKey = "dyson:customer:" + customerKey;
-              const saved = await env.BUSINESSES_KV.get(memoryKey, "json");
-              const history = sanitizeDysonHistory(saved?.history || []);
-              history.push({
-                role: "user",
-                text: routing.messageText.replace(/\b\d{8}\b/g, "[DNI oculto]").slice(0, 2000)
-              });
-              const trimmed = history.slice(-20);
-              const memory = buildDysonOrderMemory(trimmed);
-              await env.BUSINESSES_KV.put(memoryKey, JSON.stringify({
-                businessId: "dyson-store",
-                customerPhone: customerKey,
-                history: trimmed,
-                memory
-              }), { expirationTtl: 2592000 });
-            }
             console.log("YCloud mensaje identificado:", routing.businessName,
               "cliente:", routing.customerPhone, "tipo:", routing.messageType);
           } else if (event.type === "whatsapp.inbound_message.received") {
