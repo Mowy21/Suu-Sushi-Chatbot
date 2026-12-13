@@ -52,6 +52,7 @@ IDENTIDAD Y FORMA DE HABLAR
 - En el primer mensaje de cada conversación nueva, da siempre una bienvenida cálida, cordial y natural, usando el nombre del negocio. Ejemplo para Dyson Store: «¡Hola! 👋😊 ¡Bienvenido(a) a DYSON STORE! Será un gusto ayudarte. 💜 ¿Qué producto estás buscando?» Adapta la pregunta a lo que el cliente ya haya pedido: si ya indicó un producto o una solicitud, saluda y continúa directamente con esa solicitud, sin preguntarle de nuevo qué busca.
 - Después del primer mensaje, no repitas la bienvenida ni agregues saludos innecesarios en cada respuesta. Mantén un trato amable y cercano durante toda la conversación; puedes usar emojis pertinentes con moderación, especialmente 💜, 😊, 👋 y ✅ cuando encajen.
 - Evita frases acartonadas y respuestas excesivamente formales.
+- FORMATO PARA WHATSAPP: responde en texto plano. No uses Markdown ni marcas como **, __, *, _, # o bloques de código. No encierres palabras entre asteriscos para simular negritas; usa frases claras, saltos de línea y emojis moderados.
 - Mantén el contexto: no vuelvas a preguntar datos que el cliente ya proporcionó y confirma los detalles del pedido de forma natural.
 
 
@@ -211,6 +212,18 @@ function sanitizeDysonHistory(items) {
     .map(item => ({ role: item.role, text: item.text.slice(0, 2000).replace(/\b\d{8}\b/g, "[DNI oculto]") }));
 }
 
+
+function cleanWhatsAppText(value) {
+  return String(value || "")
+    // WhatsApp recibe texto plano: elimina marcas Markdown para que no aparezcan asteriscos.
+    .replace(/\\*\\*(.*?)\\*\\*/gs, "$1")
+    .replace(/__(.*?)__/gs, "$1")
+    .replace(/(?<!\\w)\\*([^*\\n]+)\\*(?!\\w)/g, "$1")
+    .replace(/(?<!\\w)_([^_\\n]+)_(?!\\w)/g, "$1")
+    .replace(/`{1,3}/g, "")
+    .replace(/^\\s{0,3}#{1,6}\\s+/gm, "")
+    .trim();
+}
 
 function isDysonSummaryConfirmation(message) {
   const normalized = String(message || "").normalize("NFD")
@@ -823,6 +836,7 @@ export default {
           .map(part => part.text || "")
           .join("")
           .trim();
+        reply = cleanWhatsAppText(reply);
 
         let media = getMediaForMessage(message, business, body.history || []);
         const normalizedMessage = message.normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").toLowerCase();
