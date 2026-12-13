@@ -142,6 +142,33 @@ function buildSystemPrompt(business) {
   return CORE_PROMPT + "\\n\\nINFORMACIÓN DEL NEGOCIO\\n- Nombre: " + business.name + ".\\n- Tipo de negocio: " + business.type + ".\\n\\nINFORMACIÓN Y REGLAS ESPECÍFICAS:\\n" + business.knowledge + catalog + purchaseWorkflow + "\\n\\nResponde usando únicamente la información de este negocio. Si falta un dato, no lo inventes; indica que debe confirmarlo el equipo.";
 }
 
+async function sendDysonAttentionNotification(env) {
+  const topic = env.NTFY_TOPIC;
+  if (!topic) {
+    console.error("Falta configurar NTFY_TOPIC; no se envió la notificación.");
+    return false;
+  }
+  try {
+    const response = await fetch("https://ntfy.sh/" + encodeURIComponent(topic), {
+      method: "POST",
+      headers: {
+        "Title": "Dyson Store",
+        "Priority": "high",
+        "Tags": "bell"
+      },
+      body: "Se necesita atención en WhatsApp"
+    });
+    if (!response.ok) {
+      console.error("ntfy respondió con estado " + response.status);
+      return false;
+    }
+    return true;
+  } catch (error) {
+    console.error("No se pudo enviar la notificación ntfy:", error);
+    return false;
+  }
+}
+
 function getMediaForMessage(message, business) {
   if (!business?.media) return [];
   const q = String(message || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -295,6 +322,16 @@ export default {
         }
 
         if (!reply) return json({ ok: false, error: "Gemini no devolvió texto. Intenta nuevamente." }, 502);
+
+        // Notificar solo cuando Dyson Store acaba de recibir la ubicación solicitada.
+        const previousAssistantMessage = Array.isArray(body.history)
+          ? [...body.history].reverse().find(item => item && item.role === "model" && typeof item.text === "string")
+          : null;
+        const locationWasRequested = previousAssistantMessage && /ubicaci[oó]n/i.test(previousAssistantMessage.text);
+        if (business.id === "dyson-store" && locationWasRequested) {
+          await sendDysonAttentionNotification(env);
+        }
+
         return json({ ok: true, businessId: business.id, reply, media });
       } catch {
         return json({ ok: false, error: "No se pudo procesar el mensaje. Intenta nuevamente." }, 400);
