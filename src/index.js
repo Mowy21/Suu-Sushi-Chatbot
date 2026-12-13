@@ -171,7 +171,9 @@ Para registrar tu compra y coordinar el envío, por favor compárteme los siguie
 - MUY IMPORTANTE: recibir la ubicación o destino NO termina la conversación ni significa que debas dejar de responder. Continúa con el proceso de venta y no derives automáticamente al cliente ni cierres la atención.
 - Cuando ya tengas los datos necesarios para registrar la solicitud, explica que para separar el producto se requiere un adelanto de S/15.00, que se descuenta del precio total, y envía los datos de pago: Yape 916449991 (titular indicado: Angel Mor), Plin o transferencia BCP 19439640957069. No inventes otros datos de pago. Si el cliente todavía no indicó nombre completo, DNI o celular, solicita los datos faltantes de forma breve antes de cerrar el registro.
 - Después de enviar los datos de pago, invita al cliente a realizar el adelanto de S/15.00 y a enviar el comprobante por este chat. No vuelvas a pedir la ubicación si ya la proporcionó.
-- Si el cliente afirma que realizó el pago o envía un comprobante, responde exactamente: «¡Pago en revisión! ✅\nTu pedido será confirmado pronto. Muchas gracias por confiar en Dyson Store. 💜». No afirmes que el pago fue recibido, validado ni que el pedido está confirmado. En ese momento se enviará una notificación interna al personal y la conversación pasará a atención humana.
+- Si el cliente afirma que realizó el pago o envía un comprobante, prepara un resumen ordenado del pedido con producto, cantidad si aplica, precio, adelanto, saldo pendiente, nombre completo, celular, agencia SHALOM y departamento. Incluye el DNI solo como «registrado» o parcialmente oculto; nunca muestres el DNI completo. Indica que el adelanto está pendiente de verificación humana y pregunta: «¿Confirmas que todos estos datos son correctos? Si necesitas corregir algo, indícame qué debo modificar». Todavía NO envíes notificación ni transfieras la conversación.
+- Si el cliente corrige algún dato, actualiza el resumen y vuelve a mostrárselo para que lo confirme. Si hace una pregunta, respóndela brevemente y conserva el resumen pendiente. No vuelvas a pedir datos ya proporcionados.
+- SOLO cuando el cliente confirme claramente el resumen, responde que derivarás el pedido al equipo, envía la notificación interna incluyendo el resumen y activa la atención humana. El personal verificará el adelanto y gestionará SHALOM, despacho, voucher, códigos y seguimiento.
 - Tras la confirmación humana del pago, el equipo podrá registrar el pedido y coordinar el despacho por SHALOM. No simules esa confirmación ni afirmes que el despacho ya se realizó.
 - Cuando el equipo confirme el despacho, se compartirá el comprobante/voucher y el número de seguimiento. La referencia operativa indicada por el negocio es enviarlos el mismo día antes de la medianoche, una vez realizado el despacho; no prometas ese plazo si no está confirmado por el equipo.
 - No envíes una notificación al personal solo por recibir la ubicación o destino: continúa la venta y solicita el adelanto. La notificación de venta se activa cuando el cliente informa que pagó o envía el comprobante. Si el cliente pide hablar con un asesor, solicita atención humana y activa la notificación interna configurada para Dyson Store.
@@ -195,6 +197,8 @@ Para registrar tu compra y coordinar el envío, por favor compárteme los siguie
 - Si el cliente reporta un pago, indícale que el personal verificará el abono. No afirmes que fue recibido ni confirmado sin validación humana.
 - Tras la confirmación humana del adelanto termina la intervención automática. El personal gestiona SHALOM, despacho, voucher, códigos y seguimiento.
 - No guardes ni repitas el DNI completo en la memoria conversacional.
+- Después de que el cliente reporte el adelanto, la conversación debe quedar en estado «resumen pendiente de confirmación». No transfieras al personal ni envíes NTFY todavía.
+- Conserva el resumen pendiente y actualízalo si el cliente corrige datos. Solo una confirmación clara del cliente autoriza el traspaso humano.
 ` : "");
 }
 
@@ -203,6 +207,15 @@ function sanitizeDysonHistory(items) {
     .filter(item => item && ["user", "model"].includes(item.role) && typeof item.text === "string")
     .slice(-20)
     .map(item => ({ role: item.role, text: item.text.slice(0, 2000).replace(/\b\d{8}\b/g, "[DNI oculto]") }));
+}
+
+
+function isDysonSummaryConfirmation(message) {
+  const normalized = String(message || "").normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .replace(/[¡!¿?.,;:]/g, " ").replace(/\s+/g, " ").trim();
+  if (/\b(no|pero|aunque|corrige|corregir|cambia|cambiar|esta mal|incorrecto|falta|error)\b/.test(normalized)) return false;
+  return /^(si|confirmo|confirmado|correcto|correcta|todo correcto|esta correcto|esta correcta|todos los datos estan correctos|asi es|de acuerdo|conforme|esta bien|todo esta bien|apruebo)(\s|$)/.test(normalized);
 }
 
 function buildDysonOrderMemory(history) {
@@ -243,7 +256,7 @@ async function classifyDeliveryLocationMessage(message, apiKey) {
   }
 }
 
-async function sendBusinessAttentionNotification(topic, businessName) {
+async function sendBusinessAttentionNotification(topic, businessName, orderSummary = "") {
   if (!topic || typeof topic !== "string" || !topic.trim()) {
     return { ok: false, error: "No hay un tópico ntfy configurado para este negocio." };
   }
@@ -255,7 +268,9 @@ async function sendBusinessAttentionNotification(topic, businessName) {
     "Priority": "high",
     "Tags": "bell"
   };
-  const body = "Un cliente reportó el pago de su adelanto. Revisa la conversación de WhatsApp y valida el comprobante.";
+  const body = orderSummary
+    ? "PEDIDO CONFIRMADO POR EL CLIENTE.\n\n" + orderSummary + "\n\nEl cliente confirmó este resumen. Verifica el comprobante del adelanto y continúa la gestión."
+    : "Un cliente confirmó el resumen de su pedido después de reportar el adelanto. Revisa los datos y valida el comprobante.";
   const retryableStatuses = new Set([408, 425, 429, 500, 502, 503, 504, 522, 523, 524]);
   let lastError = "No se pudo conectar con ntfy.";
 
@@ -698,11 +713,13 @@ export default {
         let persistentHistory = null;
         let persistentMemory = null;
         let memoryKey = null;
+        let savedConversationState = null;
         if (business.id === "dyson-store") {
           const conversationId = String(body.conversationId || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 80);
           if (!conversationId) return json({ ok: false, error: "Falta el identificador de conversación." }, 400);
           memoryKey = "dyson:conversation:" + conversationId;
           const saved = await env.BUSINESSES_KV.get(memoryKey, "json");
+          savedConversationState = saved || null;
           persistentHistory = sanitizeDysonHistory(saved?.history || []);
           persistentMemory = saved?.memory || null;
 
@@ -722,6 +739,36 @@ export default {
 
           persistentHistory.push({ role: "user", text: message.replace(/\b\d{8}\b/g, "[DNI oculto]").slice(0, 2000) });
           persistentHistory = persistentHistory.slice(-20);
+
+          // El traspaso ocurre únicamente después de que el cliente confirme el resumen.
+          if (saved?.summaryAwaitingConfirmation === true && isDysonSummaryConfirmation(message)) {
+            const summary = String(saved.pendingSummary || "Resumen del pedido no disponible.");
+            const handoffReply = "¡Gracias por confirmar los datos! ✅\nVoy a derivar tu pedido al equipo de Dyson Store para que revise el adelanto y continúe con la coordinación. Te atenderán por este medio. 💜";
+            const completedHistory = [...persistentHistory, { role: "model", text: handoffReply }].slice(-20);
+            const memory = buildDysonOrderMemory(completedHistory);
+            const notificationResult = await sendBusinessAttentionNotification(
+              business.notificationTopic || "dyson-alert-7k9p2x-m4v8q6-t3n5",
+              business.name,
+              summary
+            );
+            await env.BUSINESSES_KV.put(memoryKey, JSON.stringify({
+              businessId: business.id,
+              history: completedHistory,
+              memory,
+              summaryAwaitingConfirmation: false,
+              pendingSummary: summary,
+              handoffRequired: true,
+              handoffAt: new Date().toISOString(),
+              handoffReason: "resumen_confirmado"
+            }), { expirationTtl: 2592000 });
+            return json({
+              ok: true, businessId: business.id, reply: handoffReply, media: [],
+              notificationSent: notificationResult.ok,
+              notificationReason: "resumen_confirmado",
+              notificationError: notificationResult.error || null,
+              handoffRequired: true, handoffReason: "resumen_confirmado"
+            });
+          }
         }
 
         const globalEnabled = await getGlobalAutomationEnabled(env);
@@ -750,7 +797,7 @@ export default {
               "x-goog-api-key": env.GEMINI_API_KEY
             },
             body: JSON.stringify({
-              system_instruction: { parts: [{ text: buildSystemPrompt(business) + (business.id === "dyson-store" && persistentMemory ? "\n\nESTADO ESTRUCTURADO DE LA VENTA:\n" + JSON.stringify({ stage: persistentMemory.stage, updatedAt: persistentMemory.updatedAt, policy: persistentMemory.policy }) : "") }] },
+              system_instruction: { parts: [{ text: buildSystemPrompt(business) + (business.id === "dyson-store" && persistentMemory ? "\n\nESTADO ESTRUCTURADO DE LA VENTA:\n" + JSON.stringify({ stage: persistentMemory.stage, updatedAt: persistentMemory.updatedAt, policy: persistentMemory.policy }) : "") + (business.id === "dyson-store" && savedConversationState?.summaryAwaitingConfirmation ? "\n\nRESUMEN PENDIENTE DE CONFIRMACIÓN:\n" + String(savedConversationState.pendingSummary || "") + "\nEl cliente aún no ha confirmado. Atiende correcciones o dudas, actualiza el resumen y solicita confirmación. No transfieras todavía." : "") }] },
               contents: [
                 ...(business.id === "dyson-store" ? persistentHistory : sanitizeDysonHistory(body.history || []).slice(-12))
                   .map(item => ({ role: item.role, parts: [{ text: item.text.slice(0, 2000) }] })),
@@ -832,17 +879,14 @@ export default {
         const isAdvisorRequest = /\b(hablar con (?:un|una) (?:asesor|persona|humano|vendedor)|quiero (?:hablar|comunicarme) con (?:un|una) (?:asesor|persona|humano|vendedor)|(?:necesito|quiero) (?:un|una) asesor|asesor(?:a)?(?:\s+(?:humano|personal))?|atenci[oó]n personalizada|representante|persona real|agente humano|me atiende alguien|puedo hablar con alguien|comunicarme con alguien)\b/i.test(message);
         const paymentText = message.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
         const isPaymentReported = /\b(ya\s+(?:te\s+)?(?:pague|realice|hice|deposite|transferi|envie|mande)(?:\s+(?:el\s+)?(?:adelanto|pago|abono|deposito|transferencia))?|acabo de (?:pagar|hacer el adelanto|realizar el pago)|(?:realice|hice|deposite|transferi) el (?:adelanto|pago|abono)|(?:adelanto|pago|abono) (?:realizado|hecho|enviado)|te envie (?:el )?(?:voucher|v[o]ucher|comprobante)|adjunto (?:el )?(?:voucher|comprobante)|aqui esta (?:el )?(?:voucher|comprobante)|yape\s*[:\-]?\s*15|transferencia (?:realizada|hecha|enviada))\b/.test(paymentText);
-        // Mensaje fijo al reportar el adelanto; después continúa únicamente el personal.
-        if (business.id === "dyson-store" && isPaymentReported) {
-          reply = "¡Pago en revisión! ✅\nTu pedido será confirmado pronto. Muchas gracias por confiar en Dyson Store. 💜";
-          media = [];
-        }
+        // Al reportar el adelanto, Gemini prepara el resumen para que el cliente lo confirme.
+        if (business.id === "dyson-store" && isPaymentReported) media = [];
         const locationNotificationNeeded = locationWasRequested && !locationAlreadyProvided && locationLooksProvided;
         // Dyson avisa al personal cuando el cliente reporta el adelanto; Suu Sushi conserva su alerta por ubicación.
         // Dyson Store notifica únicamente cuando el cliente reporta que realizó el adelanto.
         // El tópico predeterminado también se usa en el envío, no solo en el campo visual del panel.
         const notificationReason = business.id === "dyson-store"
-          ? (isPaymentReported ? "adelanto_reportado" : null)
+          ? null
           : (isAdvisorRequest ? "asesor" : (locationNotificationNeeded ? "ubicacion" : null));
         const notificationTopic = business.notificationTopic ||
           (business.id === "dyson-store" ? "dyson-alert-7k9p2x-m4v8q6-t3n5" : "");
@@ -859,13 +903,17 @@ export default {
         if (business.id === "dyson-store" && memoryKey) {
           const completedHistory = [...persistentHistory, { role: "model", text: reply }].slice(-20);
           const memory = buildDysonOrderMemory(completedHistory);
+          const awaitingSummaryConfirmation = isPaymentReported || savedConversationState?.summaryAwaitingConfirmation === true;
+          const pendingSummary = isPaymentReported ? reply : (savedConversationState?.pendingSummary || null);
           const conversationState = {
             businessId: business.id,
             history: completedHistory,
             memory,
-            handoffRequired: isPaymentReported,
-            handoffAt: isPaymentReported ? new Date().toISOString() : null,
-            handoffReason: isPaymentReported ? "adelanto_reportado" : null
+            summaryAwaitingConfirmation: awaitingSummaryConfirmation,
+            pendingSummary,
+            handoffRequired: false,
+            handoffAt: null,
+            handoffReason: null
           };
           await env.BUSINESSES_KV.put(memoryKey, JSON.stringify(conversationState), { expirationTtl: 2592000 });
         }
@@ -878,8 +926,8 @@ export default {
           notificationSent,
           notificationReason,
           notificationError,
-          handoffRequired: business.id === "dyson-store" && isPaymentReported,
-          handoffReason: business.id === "dyson-store" && isPaymentReported ? "adelanto_reportado" : null
+          handoffRequired: false,
+          handoffReason: null
         });
       } catch {
         return json({ ok: false, error: "No se pudo procesar el mensaje. Intenta nuevamente." }, 400);
