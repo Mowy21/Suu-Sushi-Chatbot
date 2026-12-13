@@ -169,20 +169,33 @@ async function sendBusinessAttentionNotification(topic) {
 }
 
 function getMediaForMessage(message, business) {
-  if (!business?.media) return [];
+  if (!business?.media?.files) return [];
+
   const q = String(message || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   const files = business.media.files;
-  const media = key => ({ label: files[key][0], url: business.media.base + files[key][1] });
-  const allPromos = ["explosion", "comboCrush", "sushiboom", "paMiNoMas", "fullMakis", "promo1y2"].map(media);
-  if (/combo\s*crush/.test(q)) return [media("comboCrush")];
-  if (/sushi\s*boom|sushiboom/.test(q)) return [media("sushiboom")];
-  if (/pa'?\s*mi\s*no\s*mas/.test(q)) return [media("paMiNoMas")];
-  if (/full\s*makis/.test(q)) return [media("fullMakis")];
-  if (/explosion/.test(q)) return [media("explosion")];
-  if (/promo(n|cion)?\s*[12]\b/.test(q)) return [media("promo1y2")];
+  const media = key => files[key] ? ({ label: files[key][0], url: business.media.base + files[key][1] }) : null;
+  const clean = items => items.filter(Boolean);
+  const allPromos = clean(["explosion", "comboCrush", "sushiboom", "paMiNoMas", "fullMakis", "promo1y2"].map(media));
+
+  // Enviar imágenes solo cuando el cliente pide verlas, no por mencionar un producto.
+  const wantsImages = /\b(muestr(?:a|ame|en)|ens[eé]ñ(?:a|ame|en)|quiero\s+ver|puedo\s+ver|me\s+(?:pasas|env[ií]as|muestras)|p[aá]same|env[ií]ame|manda(?:me)?|env[ií]a(?:me)?|comparte(?:me)?|ver\s+fotos?|ver\s+im[aá]genes?)\b/.test(q)
+    || /\b(fotos?|im[aá]genes?)\b/.test(q);
+
+  if (!wantsImages) return [];
+
+  if (/combo\s*crush/.test(q)) return clean([media("comboCrush")]);
+  if (/sushi\s*boom|sushiboom/.test(q)) return clean([media("sushiboom")]);
+  if (/pa'?\s*mi\s*no\s*mas/.test(q)) return clean([media("paMiNoMas")]);
+  if (/full\s*makis/.test(q)) return clean([media("fullMakis")]);
+  if (/explosion/.test(q)) return clean([media("explosion")]);
+  if (/promo(n|cion)?\s*[12]\b/.test(q)) return clean([media("promo1y2")]);
+
   if (/promos?|promociones|ofertas|combos/.test(q)) return allPromos;
-  if (/carta|variedades|sabores|makis|alitas|bebidas|precios|menu/.test(q)) return [media("carta1"), media("carta2")];
-  return [media("carta1"), media("carta2"), ...allPromos];
+  if (/carta|variedades|sabores|makis|alitas|bebidas|precios|menu|cat[aá]logo/.test(q)) {
+    return clean([media("carta1"), media("carta2")]);
+  }
+
+  return [];
 }
 
 export default {
