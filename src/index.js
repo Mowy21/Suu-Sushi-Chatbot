@@ -175,7 +175,7 @@ function buildSystemPrompt(business) {
 - Cuando necesites la ubicación, di exactamente: «¡Perfecto! Para continuar, envíame tu ubicación. Así podremos verificar el costo del delivery según tu zona». No digas «¿cuál es tu ubicación para el delivery en Lima Sur?» ni menciones que el equipo confirmará el costo. Al recibir una ubicación o dirección, no calcules el delivery; indica brevemente que recibiste la ubicación y que continuarán con la coordinación. El sistema enviará una notificación interna al personal.
 - No confirmes pedido, pago ni envío. La confirmación final corresponde al personal.` : "";
   const basePrompt = CORE_PROMPT + "\\n\\nINFORMACIÓN DEL NEGOCIO\\n- Nombre: " + business.name + ".\\n- Tipo de negocio: " + business.type + ".\\n\\nINFORMACIÓN Y REGLAS ESPECÍFICAS:\\n" + business.knowledge + catalog + purchaseWorkflow + "\\n\\nResponde usando únicamente la información de este negocio. Si falta un dato, no lo inventes; indica que debe confirmarlo el equipo.";
-  return basePrompt + (business.id === "dyson-store" ? `\\n\\nMEMORIA Y CIERRE DE VENTA DE DYSON STORE
+  return basePrompt + (business.id === "dyson-store" ? `\n\nMEMORIA Y CIERRE DE VENTA DE DYSON STORE
 - Usa el historial persistente como memoria. Conserva producto, cantidad, precio, adelanto, saldo y datos ya proporcionados; no vuelvas a preguntar lo mismo.
 - Calcula el saldo solo con importes confirmados: precio total menos adelanto. No adivines precios ni importes.
 - El adelanto estándar es S/15.00 y se descuenta del total, salvo condición distinta confirmada en el catálogo.
@@ -192,19 +192,23 @@ function sanitizeDysonHistory(items) {
   return (Array.isArray(items) ? items : [])
     .filter(item => item && ["user", "model"].includes(item.role) && typeof item.text === "string")
     .slice(-20)
-    .map(item => ({ role: item.role, text: item.text.slice(0, 2000).replace(/\\b\\d{8}\\b/g, "[DNI oculto]") }));
+    .map(item => ({ role: item.role, text: item.text.slice(0, 2000).replace(/\b\d{8}\b/g, "[DNI oculto]") }));
 }
 
 function buildDysonOrderMemory(history) {
-  const transcript = history.map(item => item.role + ": " + item.text).join("\\n").slice(-9000);
-  const normalized = transcript.normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").toLowerCase();
+  const transcript = history.map(item => item.role + ": " + item.text).join("\n").slice(-9000);
+  const normalized = transcript.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   let stage = "consulta";
-  if (/\\b(quiero|deseo|separar|comprar|pedido|llevar)\\b/.test(normalized)) stage = "interesado";
+  if (/\b(quiero|deseo|separar|comprar|pedido|llevar)\b/.test(normalized)) stage = "interesado";
   if (/nombre completo|dni|numero de celular|destino|agencia de shalom/.test(normalized)) stage = "datos_pendientes";
-  if (/yape|plin|transferencia|adelanto de s\\/?\\s*15|realizar el adelanto/.test(normalized)) stage = "esperando_adelanto";
+  if (/yape|plin|transferencia|adelanto de s\/?\s*15|realizar el adelanto/.test(normalized)) stage = "esperando_adelanto";
   if (/ya pague|ya realice el pago|te envie el comprobante|adjunto el comprobante|pago realizado/.test(normalized)) stage = "adelanto_reportado";
-  return { stage, transcript, updatedAt: new Date().toISOString(),
-    policy: "El pago reportado no equivale a pago confirmado. El personal verifica el adelanto y gestiona todo lo posterior." };
+  return {
+    stage,
+    transcript,
+    updatedAt: new Date().toISOString(),
+    policy: "El pago reportado no equivale a pago confirmado. El personal verifica el adelanto y gestiona todo lo posterior."
+  };
 }
 
 async function classifyDeliveryLocationMessage(message, apiKey) {
@@ -561,19 +565,7 @@ export default {
         }
 
         if (url.pathname === "/api/automation/diagnostics" && request.method === "GET") {
-          let persistentHistory = null;
-        let memoryKey = null;
-        if (business.id === "dyson-store") {
-          const conversationId = String(body.conversationId || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 80);
-          if (!conversationId) return json({ ok: false, error: "Falta el identificador de conversación." }, 400);
-          memoryKey = "dyson:conversation:" + conversationId;
-          const saved = await env.BUSINESSES_KV.get(memoryKey, "json");
-          persistentHistory = sanitizeDysonHistory(saved?.history || []);
-          persistentHistory.push({ role: "user", text: message.replace(/\\b\\d{8}\\b/g, "[DNI oculto]").slice(0, 2000) });
-          persistentHistory = persistentHistory.slice(-20);
-        }
-
-        const globalEnabled = await getGlobalAutomationEnabled(env);
+          const globalEnabled = await getGlobalAutomationEnabled(env);
           const businesses = [];
           for (const id of ids) {
             const business = await env.BUSINESSES_KV.get("business:" + id, "json");
@@ -692,6 +684,18 @@ export default {
         if (!business) return json({ ok: false, error: "No se encontró ese negocio." }, 404);
         if (!message) return json({ ok: false, error: "Escribe un mensaje." }, 400);
         if (message.length > 2000) return json({ ok: false, error: "El mensaje es demasiado largo." }, 400);
+
+        let persistentHistory = null;
+        let memoryKey = null;
+        if (business.id === "dyson-store") {
+          const conversationId = String(body.conversationId || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 80);
+          if (!conversationId) return json({ ok: false, error: "Falta el identificador de conversación." }, 400);
+          memoryKey = "dyson:conversation:" + conversationId;
+          const saved = await env.BUSINESSES_KV.get(memoryKey, "json");
+          persistentHistory = sanitizeDysonHistory(saved?.history || []);
+          persistentHistory.push({ role: "user", text: message.replace(/\b\d{8}\b/g, "[DNI oculto]").slice(0, 2000) });
+          persistentHistory = persistentHistory.slice(-20);
+        }
 
         const globalEnabled = await getGlobalAutomationEnabled(env);
         const businessEnabled = await getBusinessAutomationEnabled(env, business);
