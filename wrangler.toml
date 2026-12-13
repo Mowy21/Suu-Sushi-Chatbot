@@ -5,3 +5,13 @@ compatibility_date = "2026-12-08"
 [[kv_namespaces]]
 binding = "BUSINESSES_KV"
 id = "0bf8f2da5c97414899ceecb6eb2c5c23"
+
+[observability]
+enabled = true
+head_sampling_rate = 1
+
+[observability.logs]
+enabled = true
+invocation_logs = true
+persist = true
+head_sampling_rate = 1
