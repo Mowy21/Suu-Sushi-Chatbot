@@ -131,6 +131,10 @@ async function getBusinessAutomationEnabled(env, business) {
   return true;
 }
 
+function shouldAutomationRespond(globalEnabled, businessEnabled) {
+  return globalEnabled === true && businessEnabled === true;
+}
+
 function authorized(request, env) {
   const expected = env.ADMIN_PASSWORD;
   const supplied = request.headers.get("authorization") || "";
@@ -314,6 +318,40 @@ export default {
           return json({ ok: true, businesses });
         }
 
+        if (url.pathname === "/api/automation/diagnostics" && request.method === "GET") {
+          const globalEnabled = await getGlobalAutomationEnabled(env);
+          const businesses = [];
+          for (const id of ids) {
+            const business = await env.BUSINESSES_KV.get("business:" + id, "json");
+            if (!business) continue;
+            const businessEnabled = await getBusinessAutomationEnabled(env, business);
+            businesses.push({
+              id,
+              name: business.name,
+              enabled: businessEnabled,
+              wouldRespond: shouldAutomationRespond(globalEnabled, businessEnabled)
+            });
+          }
+          const scenarios = [
+            { global: true, business: true, expected: true },
+            { global: true, business: false, expected: false },
+            { global: false, business: true, expected: false },
+            { global: false, business: false, expected: false }
+          ].map((item) => ({
+            globalEnabled: item.global,
+            businessEnabled: item.business,
+            expected: item.expected,
+            actual: shouldAutomationRespond(item.global, item.business),
+            passed: shouldAutomationRespond(item.global, item.business) === item.expected
+          }));
+          return json({
+            ok: true,
+            current: { globalEnabled, businesses },
+            scenarios,
+            allPassed: scenarios.every(item => item.passed)
+          });
+        }
+
         if (url.pathname === "/api/automation" && request.method === "GET") {
           return json({ ok: true, enabled: await getGlobalAutomationEnabled(env) });
         }
@@ -400,6 +438,20 @@ export default {
         if (!business) return json({ ok: false, error: "No se encontró ese negocio." }, 404);
         if (!message) return json({ ok: false, error: "Escribe un mensaje." }, 400);
         if (message.length > 2000) return json({ ok: false, error: "El mensaje es demasiado largo." }, 400);
+
+        const globalEnabled = await getGlobalAutomationEnabled(env);
+        const businessEnabled = await getBusinessAutomationEnabled(env, business);
+        if (!shouldAutomationRespond(globalEnabled, businessEnabled)) {
+          return json({
+            ok: true,
+            blocked: true,
+            replied: false,
+            reason: !globalEnabled ? "global_automation_paused" : "business_automation_paused",
+            businessId: business.id,
+            message: "Respuestas automáticas pausadas para este negocio."
+          });
+        }
+
         if (!env.GEMINI_API_KEY) {
           return json({ ok: false, error: "Falta configurar la clave GEMINI_API_KEY en Cloudflare." }, 503);
         }
@@ -532,6 +584,8 @@ export default {
           </label>
           <small>Este interruptor afecta únicamente al negocio seleccionado.</small>
           <p id="automationStatus" role="status" style="font-size:13px;margin:8px 0 0"></p>
+          <button id="runAutomationDiagnostics" type="button" style="background:#287c61">Comprobar funcionamiento de interruptores</button>
+          <pre id="automationDiagnosticsResult" role="status" style="white-space:pre-wrap;font-size:13px;background:#f1f8f4;padding:10px;border-radius:8px;overflow:auto">Aún no se ha ejecutado la prueba.</pre>
         </section>
         <select id="businessList" style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #b9d9cc;border-radius:9px;margin:6px 0"></select>
         <button id="newBusiness" type="button" style="background:#71877d">Crear negocio nuevo</button>
@@ -689,6 +743,36 @@ export default {
         document.getElementById("automationStatus").textContent = "No se pudo cambiar el estado: " + e.message;
       } finally { toggle.disabled = false; }
     });
+    document.getElementById("runAutomationDiagnostics").addEventListener("click", async event => {
+      const button = event.currentTarget;
+      const output = document.getElementById("automationDiagnosticsResult");
+      button.disabled = true;
+      output.textContent = "Ejecutando pruebas...";
+      try {
+        const data = await adminRequest("/api/automation/diagnostics");
+        const lines = [];
+        lines.push(data.allPassed ? "PRUEBA DE LÓGICA: CORRECTA" : "PRUEBA DE LÓGICA: ERROR");
+        lines.push("");
+        lines.push("ESTADO GUARDADO ACTUAL:");
+        lines.push("Sistema general: " + (data.current.globalEnabled ? "ACTIVADO" : "PAUSADO"));
+        for (const business of data.current.businesses) {
+          lines.push("- " + business.name + ": " + (business.enabled ? "ACTIVADO" : "PAUSADO") + " → " + (business.wouldRespond ? "respondería" : "no respondería"));
+        }
+        lines.push("");
+        lines.push("PRUEBAS DE AISLAMIENTO:");
+        for (const item of data.scenarios) {
+          lines.push((item.passed ? "OK" : "ERROR") + " · General " + (item.globalEnabled ? "ON" : "OFF") + " / Negocio " + (item.businessEnabled ? "ON" : "OFF") + " → " + (item.actual ? "RESPONDE" : "NO RESPONDE"));
+        }
+        lines.push("");
+        lines.push("Estas pruebas no envían mensajes ni consumen Gemini.");
+        output.textContent = lines.join("\n");
+      } catch (error) {
+        output.textContent = "No se pudo ejecutar la prueba: " + error.message;
+      } finally {
+        button.disabled = false;
+      }
+    });
+
     document.getElementById("businessAutomationToggle").addEventListener("change", async event => {
       const toggle = event.currentTarget;
       const id = businessList.value;
