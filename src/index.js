@@ -200,28 +200,31 @@ async function classifyDeliveryLocationMessage(message, apiKey) {
 }
 
 async function sendBusinessAttentionNotification(topic, businessName) {
-  if (!topic || typeof topic !== "string") {
-    console.error("El negocio no tiene un tópico ntfy configurado.");
-    return false;
+  if (!topic || typeof topic !== "string" || !topic.trim()) {
+    return { ok: false, error: "No hay un tópico ntfy configurado para este negocio." };
   }
   try {
-    const response = await fetch("https://ntfy.sh/" + encodeURIComponent(topic), {
+    const response = await fetch("https://ntfy.sh/" + encodeURIComponent(topic.trim()), {
       method: "POST",
       headers: {
+        "Content-Type": "text/plain; charset=utf-8",
         "Title": businessName || "Atención",
         "Priority": "high",
         "Tags": "bell"
       },
-      body: "Se necesita atención en WhatsApp"
+      body: "Un cliente reportó el pago de su adelanto. Revisa la conversación de WhatsApp y valida el comprobante."
     });
+    const responseText = await response.text();
     if (!response.ok) {
-      console.error("ntfy respondió con estado " + response.status);
-      return false;
+      const detail = responseText.slice(0, 240) || ("HTTP " + response.status);
+      console.error("ntfy rechazó la notificación:", response.status, detail);
+      return { ok: false, error: "ntfy HTTP " + response.status + ": " + detail };
     }
-    return true;
+    return { ok: true };
   } catch (error) {
-    console.error("No se pudo enviar la notificación ntfy:", error);
-    return false;
+    const detail = error && error.message ? error.message : String(error);
+    console.error("No se pudo conectar con ntfy:", detail);
+    return { ok: false, error: "Error de conexión con ntfy: " + detail.slice(0, 200) };
   }
 }
 
@@ -579,15 +582,22 @@ export default {
         const isPaymentReported = /\b(ya (?:te )?pagu[eé]|acabo de pagar|realic[eé] el pago|pago realizado|te envi[eé] (?:el )?(?:voucher|v[oó]ucher|comprobante)|adjunto (?:el )?(?:voucher|comprobante)|aqu[ií] est[aá] (?:el )?(?:voucher|comprobante)|yape(?:e|[eé])?\s*[:\-]?\s*15|transferencia (?:realizada|hecha|enviada))\b/i.test(message);
         const locationNotificationNeeded = locationWasRequested && !locationAlreadyProvided && locationLooksProvided;
         // Dyson avisa al personal cuando el cliente reporta el adelanto; Suu Sushi conserva su alerta por ubicación.
-        const notificationReason = isAdvisorRequest ? "asesor" :
-          (business.id === "dyson-store" ? (isPaymentReported ? "adelanto_reportado" : null) :
-          (locationNotificationNeeded ? "ubicacion" : null));
+        // Dyson Store notifica únicamente cuando el cliente reporta que realizó el adelanto.
+        // El tópico predeterminado también se usa en el envío, no solo en el campo visual del panel.
+        const notificationReason = business.id === "dyson-store"
+          ? (isPaymentReported ? "adelanto_reportado" : null)
+          : (isAdvisorRequest ? "asesor" : (locationNotificationNeeded ? "ubicacion" : null));
+        const notificationTopic = business.notificationTopic ||
+          (business.id === "dyson-store" ? "dyson-alert-7k9p2x-m4v8q6-t3n5" : "");
         let notificationSent = null;
-        if (notificationReason && business.notificationTopic) {
-          notificationSent = await sendBusinessAttentionNotification(business.notificationTopic, business.name);
+        let notificationError = null;
+        if (notificationReason) {
+          const notificationResult = await sendBusinessAttentionNotification(notificationTopic, business.name);
+          notificationSent = notificationResult.ok;
+          notificationError = notificationResult.error || null;
         }
 
-        return json({ ok: true, businessId: business.id, reply, media, notificationSent, notificationReason });
+        return json({ ok: true, businessId: business.id, reply, media, notificationSent, notificationReason, notificationError });
       } catch {
         return json({ ok: false, error: "No se pudo procesar el mensaje. Intenta nuevamente." }, 400);
       }
@@ -871,6 +881,7 @@ button{border:1px solid #f4f6fa;background:#f4f6fa;color:#090c11;border-radius:1
         showConversation();
         if (data.notificationReason) {
           result.textContent += "\\n\\n" + (data.notificationSent ? "NTFY: notificación enviada (" : "NTFY: no se pudo enviar (") + data.notificationReason + ").";
+          if (data.notificationError) result.textContent += " Detalle: " + data.notificationError;
         }
       } catch {
         history.pop();
