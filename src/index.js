@@ -360,10 +360,18 @@ export default {
         const candidate = item.message && typeof item.message === "object" ? item.message : item;
         return {
           keys: Object.keys(candidate).slice(0, 20),
+          messageType: typeof candidate.type === "string" ? candidate.type : null,
+          textType: typeof candidate.text,
+          textKeys: candidate.text && typeof candidate.text === "object"
+            ? Object.keys(candidate.text).slice(0, 15)
+            : [],
           hasTextField: typeof candidate.text === "string" ||
             typeof candidate.body === "string" ||
             typeof candidate.content === "string",
           hasLocationField: Boolean(candidate.location),
+          locationKeys: candidate.location && typeof candidate.location === "object"
+            ? Object.keys(candidate.location).slice(0, 12)
+            : [],
           hasMediaField: Boolean(candidate.media || candidate.image || candidate.document)
         };
       };
