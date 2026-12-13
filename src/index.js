@@ -259,6 +259,31 @@ function getMediaForMessage(message, business, history = []) {
   return [];
 }
 
+async function verifyKapsoWebhookSignature(rawBody, signature, secret) {
+  if (!signature || !secret) return false;
+  try {
+    const encoder = new TextEncoder();
+    const key = await crypto.subtle.importKey(
+      "raw",
+      encoder.encode(secret),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"]
+    );
+    const digest = new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(rawBody)));
+    const expected = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+    if (signature.length !== expected.length) return false;
+    let mismatch = 0;
+    for (let i = 0; i < expected.length; i++) {
+      mismatch |= expected.charCodeAt(i) ^ signature.charCodeAt(i);
+    }
+    return mismatch === 0;
+  } catch (error) {
+    console.error("No se pudo verificar la firma del webhook de Kapso.");
+    return false;
+  }
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -287,6 +312,46 @@ export default {
       }
 
       return new Response("Verificación no autorizada.", { status: 403 });
+    }
+
+    // Webhook de eventos de Kapso. Por ahora valida autenticidad y formato;
+    // el procesamiento de mensajes y las respuestas se conectarán en el siguiente paso.
+    if (url.pathname === "/webhook/kapso" && request.method === "POST") {
+      if (!env.KAPSO_WEBHOOK_SECRET) {
+        return json({ ok: false, error: "Falta configurar KAPSO_WEBHOOK_SECRET en Cloudflare." }, 503);
+      }
+
+      const rawBody = await request.text();
+      const signature = request.headers.get("x-webhook-signature") || "";
+      const validSignature = await verifyKapsoWebhookSignature(
+        rawBody,
+        signature,
+        env.KAPSO_WEBHOOK_SECRET
+      );
+
+      if (!validSignature) {
+        return json({ ok: false, error: "Firma de Kapso no válida." }, 401);
+      }
+
+      let payload;
+      try {
+        payload = JSON.parse(rawBody);
+      } catch {
+        return json({ ok: false, error: "El webhook no contiene JSON válido." }, 400);
+      }
+
+      const eventName = request.headers.get("x-webhook-event") || payload.event || null;
+      const isBatch = request.headers.get("x-webhook-batch") === "true" || payload.batch === true;
+      const events = isBatch && Array.isArray(payload.data) ? payload.data.length : 1;
+
+      return json({
+        ok: true,
+        received: true,
+        provider: "kapso",
+        event: eventName,
+        batch: isBatch,
+        eventsReceived: events
+      });
     }
 
     if (url.pathname.startsWith("/api/")) {
