@@ -824,7 +824,7 @@ export default {
         const isPaymentReported = /\b(ya\s+(?:te\s+)?(?:pague|realice|hice|deposite|transferi|envie|mande)(?:\s+(?:el\s+)?(?:adelanto|pago|abono|deposito|transferencia))?|acabo de (?:pagar|hacer el adelanto|realizar el pago)|(?:realice|hice|deposite|transferi) el (?:adelanto|pago|abono)|(?:adelanto|pago|abono) (?:realizado|hecho|enviado)|te envie (?:el )?(?:voucher|v[o]ucher|comprobante)|adjunto (?:el )?(?:voucher|comprobante)|aqui esta (?:el )?(?:voucher|comprobante)|yape\s*[:\-]?\s*15|transferencia (?:realizada|hecha|enviada))\b/.test(paymentText);
         // Mensaje fijo al reportar el adelanto; después continúa únicamente el personal.
         if (business.id === "dyson-store" && isPaymentReported) {
-          reply = "¡Pago en revisión! ✅\\nTu pedido será confirmado pronto. Muchas gracias por confiar en Dyson Store. 💜";
+          reply = "¡Pago en revisión! ✅\nTu pedido será confirmado pronto. Muchas gracias por confiar en Dyson Store. 💜";
           media = [];
         }
         const locationNotificationNeeded = locationWasRequested && !locationAlreadyProvided && locationLooksProvided;
