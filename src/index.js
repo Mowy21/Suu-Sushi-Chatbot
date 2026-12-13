@@ -267,6 +267,28 @@ export default {
       return new Response(null, { headers: corsHeaders() });
     }
 
+    // Verificación inicial del webhook de WhatsApp Cloud API.
+    // Meta envía estos parámetros mediante GET al registrar la dirección.
+    if (url.pathname === "/webhook/whatsapp" && request.method === "GET") {
+      const mode = url.searchParams.get("hub.mode");
+      const verifyToken = url.searchParams.get("hub.verify_token");
+      const challenge = url.searchParams.get("hub.challenge");
+
+      if (
+        mode === "subscribe" &&
+        env.WHATSAPP_VERIFY_TOKEN &&
+        verifyToken === env.WHATSAPP_VERIFY_TOKEN &&
+        challenge !== null
+      ) {
+        return new Response(challenge, {
+          status: 200,
+          headers: { "content-type": "text/plain; charset=UTF-8" }
+        });
+      }
+
+      return new Response("Verificación no autorizada.", { status: 403 });
+    }
+
     if (url.pathname.startsWith("/api/")) {
       if (!env.ADMIN_PASSWORD) return json({ ok: false, error: "Configura ADMIN_PASSWORD en Cloudflare." }, 503);
       if (!authorized(request, env)) return json({ ok: false, error: "Acceso no autorizado." }, 401);
