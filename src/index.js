@@ -539,83 +539,30 @@ export default {
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Prueba de motor de atención</title>
   <style>
-    body{font-family:Arial,sans-serif;background:#f2fbf7;margin:0;padding:32px 16px;color:#173b30}
-    main{max-width:520px;margin:40px auto;background:white;padding:24px;border-radius:16px;box-shadow:0 8px 30px #174b3518}
-    h1{margin-top:0;color:#218b66}p{line-height:1.5}
-    input{box-sizing:border-box;width:100%;padding:13px;border:1px solid #b9d9cc;border-radius:9px;font-size:16px}
-    button{margin-top:12px;background:#35b985;color:white;border:0;border-radius:9px;padding:12px 18px;font-size:16px;cursor:pointer}
-    button:disabled{opacity:.6;cursor:wait}
-    .conversation{background:#f1f8f4;padding:14px;border-radius:9px;min-height:48px;max-height:620px;overflow:auto}
-    .message{margin:0 0 16px;padding:10px;background:white;border-radius:10px;overflow-wrap:anywhere}
-    .message strong{display:block;color:#218b66;font-size:12px;margin-bottom:6px}
-    .message p{margin:0;white-space:pre-wrap}
-    .media-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:9px;margin-top:10px}
-    .media-grid img{width:100%;height:auto;display:block;border-radius:8px;border:1px solid #d9e9e1}
-    .media-grid figure{margin:0}
-    .media-grid figcaption{font-size:12px;color:#527467;margin-top:4px}
-    small{color:#527467}
-  </style>
+:root{color-scheme:dark;--line:#252d39;--text:#f4f6fa;--muted:#98a3b3}
+*{box-sizing:border-box}body{margin:0;padding:36px 22px 60px;background:radial-gradient(ellipse at 50% -20%,#202a39 0%,#0b0e13 48%,#080a0e 100%);color:var(--text);font:14px Inter,system-ui,-apple-system,"Segoe UI",sans-serif;min-height:100vh}main{max-width:1120px;margin:0 auto;padding:0}
+.topbar{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-bottom:28px}.brand{display:flex;align-items:center;gap:13px}.brand-mark{width:42px;height:42px;border-radius:13px;background:#f4f6fa;color:#080a0e;display:grid;place-items:center;font-weight:900;font-size:19px}.eyebrow{font-size:10px;letter-spacing:2px;text-transform:uppercase;color:#8793a5;font-weight:700}.brand-name{font-size:16px;font-weight:750;letter-spacing:.5px}.top-status{border:1px solid #234b3d;background:#10251e;color:#83e0b5;padding:8px 12px;border-radius:999px;font-size:12px;font-weight:650}
+.hero{margin-bottom:24px}.hero h1{font-size:clamp(25px,4vw,34px);letter-spacing:-1.2px;margin:0 0 8px;color:#fff}.hero p{margin:0;color:var(--muted);font-size:14px}.section{background:linear-gradient(145deg,#141922,#10141b);border:1px solid var(--line);border-radius:18px;padding:22px;margin:18px 0;box-shadow:0 18px 55px #0005}.section-head{display:flex;justify-content:space-between;align-items:center;gap:14px;margin-bottom:18px}.section h2{font-size:15px;margin:0;color:#f5f7fb}.section-sub{font-size:12px;color:var(--muted);margin:5px 0 0}
+.admin-access{display:flex;gap:10px;align-items:center;max-width:600px}input,select,textarea{width:100%;padding:12px 14px;border:1px solid #303a49;border-radius:10px;background:#0b0f15;color:var(--text);font:inherit;outline:none;transition:border-color .15s,box-shadow .15s}input:focus,select:focus,textarea:focus{border-color:#a9c9f3;box-shadow:0 0 0 3px #9fc7ff18}input::placeholder,textarea::placeholder{color:#687486}label{display:block;font-size:12px;font-weight:650;color:#cbd3df;margin:14px 0 7px}
+button{border:1px solid #f4f6fa;background:#f4f6fa;color:#090c11;border-radius:10px;padding:11px 16px;font:650 13px system-ui,sans-serif;cursor:pointer;transition:transform .15s,background .15s,opacity .15s}button:hover{transform:translateY(-1px);background:#dce6f4}button:disabled{opacity:.5;cursor:wait;transform:none}#adminLogin{white-space:nowrap}#adminStatus{color:var(--muted);font-size:12px;margin:12px 0 0}#adminPanel[hidden]{display:none}
+.control-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:16px 0}.control-card{border:1px solid var(--line);background:#0d1219;border-radius:14px;padding:16px}.control-card strong{font-size:13px}.control-card small,small{display:block;color:var(--muted);font-size:11px;line-height:1.55;margin-top:7px}.switch-line{display:flex;align-items:center;gap:11px;margin:13px 0 5px}input[type=checkbox]{appearance:none;width:38px;height:22px;flex:0 0 38px;padding:0;border:1px solid #4b5666;border-radius:99px;background:#303946;cursor:pointer;position:relative;transition:.2s}input[type=checkbox]:before{content:"";position:absolute;width:16px;height:16px;left:2px;top:2px;border-radius:50%;background:#e6eaf0;transition:.2s}input[type=checkbox]:checked{background:#176b4d;border-color:#36c98f}input[type=checkbox]:checked:before{transform:translateX(16px);background:#fff}#globalAutomationLabel,#businessAutomationLabel{font-size:12px;color:#e5eaf2}
+#runAutomationDiagnostics{margin-top:14px;background:#1b2735;border:1px solid #344458;color:#e7eef9}#automationDiagnosticsResult{white-space:pre-wrap;font:12px/1.6 ui-monospace,monospace;background:#090d13;color:#cbd7e8;border:1px solid var(--line);padding:13px;border-radius:10px;overflow:auto;margin:12px 0 0}.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}.full{grid-column:1/-1}#newBusiness,#reset{background:#202936;border:1px solid #364253;color:#e8edf5}#saveBusiness{margin-top:16px}#saveStatus{color:#9be2bd!important}
+#form{display:grid;grid-template-columns:1fr auto auto;gap:10px;align-items:center}#form label{grid-column:1/-1;margin-bottom:0}#chatBusiness{grid-column:1/-1}#form button{margin:0;white-space:nowrap}#message{min-width:0}.conversation{background:#0a0e14;border:1px solid var(--line);padding:16px;border-radius:14px;min-height:100px;max-height:620px;overflow:auto;color:var(--text)}.message{margin:0 0 14px;padding:14px;background:#151b24;border:1px solid #252e3a;border-radius:12px;overflow-wrap:anywhere}.message strong{display:block;color:#b7d2f4;font-size:11px;letter-spacing:.4px;margin-bottom:7px}.message p{margin:0;white-space:pre-wrap;line-height:1.55}.media-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin-top:12px}.media-grid img{width:100%;height:auto;display:block;border-radius:9px;border:1px solid #303a49}.media-grid figure{margin:0}.media-grid figcaption{font-size:11px;color:#aab6c6;margin-top:5px}.conversation-title{font-size:14px;margin:0 0 12px}
+@media(max-width:700px){body{padding:22px 14px 40px}.section{padding:16px}.control-grid,.form-grid{grid-template-columns:1fr}.full{grid-column:auto}.topbar{align-items:flex-start}.admin-access{flex-direction:column;align-items:stretch}.admin-access button{width:100%}#form{grid-template-columns:1fr 1fr}#message{grid-column:1/-1}#send,#reset{width:100%}}
+</style>
 </head>
 <body>
-  <main>
-    <h1>Motor de atención · Prueba con Gemini</h1>
-    <p>Prueba la atención y administra la información de cada negocio desde aquí.</p>
-    <section style="border:1px solid #d9e9e1;padding:14px;border-radius:12px;margin:18px 0">
-      <h3 style="margin-top:0">Administrar negocios</h3>
-      <input id="adminPassword" type="password" placeholder="Contraseña de administrador">
-      <button id="adminLogin" type="button">Entrar al panel</button>
-      <p id="adminStatus"><small>El panel está protegido. La contraseña no se guarda en el navegador.</small></p>
-      <div id="adminPanel" hidden>
-        <label for="businessList">Negocio existente</label>
-
-        <section style="border:1px solid #d9e9e1;padding:12px;border-radius:10px;margin:12px 0">
-          <strong>Control general del sistema</strong>
-          <label style="display:flex;align-items:center;gap:10px;margin-top:10px">
-            <input id="globalAutomationToggle" type="checkbox" style="width:auto">
-            <span id="globalAutomationLabel">Cargando estado...</span>
-          </label>
-          <small>Apaga este interruptor para pausar las respuestas automáticas de todos los negocios.</small>
-        </section>
-        <section style="border:1px solid #d9e9e1;padding:12px;border-radius:10px;margin:12px 0">
-          <strong>Control del negocio seleccionado</strong>
-          <label style="display:flex;align-items:center;gap:10px;margin-top:10px">
-            <input id="businessAutomationToggle" type="checkbox" style="width:auto">
-            <span id="businessAutomationLabel">Selecciona un negocio</span>
-          </label>
-          <small>Este interruptor afecta únicamente al negocio seleccionado.</small>
-          <p id="automationStatus" role="status" style="font-size:13px;margin:8px 0 0"></p>
-          <button id="runAutomationDiagnostics" type="button" style="background:#287c61">Comprobar funcionamiento de interruptores</button>
-          <pre id="automationDiagnosticsResult" role="status" style="white-space:pre-wrap;font-size:13px;background:#f1f8f4;padding:10px;border-radius:8px;overflow:auto">Aún no se ha ejecutado la prueba.</pre>
-        </section>
-        <select id="businessList" style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #b9d9cc;border-radius:9px;margin:6px 0"></select>
-        <button id="newBusiness" type="button" style="background:#71877d">Crear negocio nuevo</button>
-        <label for="businessId">ID (ej.: mi-negocio)</label><input id="businessId" placeholder="mi-negocio">
-        <label for="businessName">Nombre</label><input id="businessName" placeholder="Nombre del negocio">
-        <label for="businessType">Tipo de negocio</label><input id="businessType" placeholder="Ej.: tienda de ropa">
-<label for="businessNotificationTopic">Tópico ntfy para notificaciones (opcional)</label><input id="businessNotificationTopic" placeholder="Ej.: nombre-unico-del-negocio">
-<label for="businessPhoneNumberId">Identificador del número de WhatsApp en YCloud (cuando esté conectado)</label><input id="businessPhoneNumberId" placeholder="Se añadirá después de conectar YCloud">
-<small>No introduzcas el número telefónico del cliente. Este campo identifica el número empresarial receptor.</small>
-<small>Usa un tópico distinto por negocio. Si lo dejas vacío, no se enviarán notificaciones.</small>
-        <label for="businessKnowledge">Información y reglas del negocio</label><textarea id="businessKnowledge" rows="7" style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #b9d9cc;border-radius:9px;font:14px Arial"></textarea>
-        <label for="businessCatalog">Catálogo de productos y precios (opcional)</label><textarea id="businessCatalog" rows="10" placeholder="Producto — Categoría — Precio&#10;Ej.: Olla arrocera — Hogar — S/79" style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #b9d9cc;border-radius:9px;font:14px Arial"></textarea>
-        <small>Un producto por línea. Puedes pegar aquí el catálogo completo. Máximo 60 000 caracteres.</small>
-        <label for="businessMedia">Imágenes (JSON opcional)</label><textarea id="businessMedia" rows="5" placeholder='{"base":"https://.../","files":{"carta1":["Carta","carta.jpg"]}}' style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #b9d9cc;border-radius:9px;font:14px monospace"></textarea>
-        <button id="saveBusiness" type="button">Guardar negocio</button>
-        <p id="saveStatus" role="status" style="font-size:14px;white-space:pre-wrap;margin:10px 0;color:#245b45"></p>
-        <small>La información se guarda en Cloudflare KV. El ID de un negocio existente no se puede cambiar.</small>
-      </div>
-    </section>
-    <form id="form">
-      <label for="chatBusiness">Probar atención de:</label>
-      <select id="chatBusiness" style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #b9d9cc;border-radius:9px;margin:6px 0 12px"></select>
-      <input id="message" placeholder="Ej.: ¿Qué promociones tienen?" maxlength="2000" required>
-      <button id="send" type="submit">Enviar mensaje</button>
-      <button id="reset" type="button" style="background:#71877d">Nueva conversación</button>
-    </form>
-    <h3>Conversación</h3>
-    <div id="result" class="conversation">Aquí aparecerá la conversación con Gemini.</div>
-    <small>Memoria temporal: conserva los últimos mensajes mientras esta página permanezca abierta. Al recargar, comienza de nuevo. Todavía no está conectado a WhatsApp.</small>
-  </main>
+<main><header class="topbar"><div class="brand"><div class="brand-mark">M</div><div><div class="brand-name">MULTIBOT</div><div class="eyebrow">Business automation suite</div></div></div><div class="top-status">● MOTOR DISPONIBLE</div></header>
+<section class="hero"><div class="eyebrow">CENTRO DE OPERACIONES</div><h1>Panel de control</h1><p>Administra tus negocios, automatizaciones y pruebas desde un solo lugar.</p></section>
+<section class="section"><div class="section-head"><div><h2>Acceso administrativo</h2><p class="section-sub">Ingresa para gestionar la configuración de tus negocios.</p></div></div><div class="admin-access"><input id="adminPassword" type="password" placeholder="Contraseña de administrador" autocomplete="current-password"><button id="adminLogin" type="button">Entrar al panel</button></div><p id="adminStatus">El panel está protegido. La contraseña no se guarda en el navegador.</p>
+<div id="adminPanel" hidden><div class="section-head" style="margin-top:26px"><div><h2>Automatizaciones</h2><p class="section-sub">Control global y controles independientes por negocio.</p></div></div>
+<div class="control-grid"><section class="control-card"><strong>Control general del sistema</strong><label class="switch-line"><input id="globalAutomationToggle" type="checkbox"><span id="globalAutomationLabel">Cargando estado...</span></label><small>Al pausarlo, se detienen las respuestas automáticas de todos los negocios.</small></section><section class="control-card"><strong>Control del negocio seleccionado</strong><label class="switch-line"><input id="businessAutomationToggle" type="checkbox"><span id="businessAutomationLabel">Selecciona un negocio</span></label><small>Este control afecta únicamente al negocio seleccionado.</small></section></div>
+<p id="automationStatus" role="status" class="section-sub"></p><button id="runAutomationDiagnostics" type="button">Ejecutar diagnóstico de interruptores</button><pre id="automationDiagnosticsResult" role="status">Aún no se ha ejecutado la prueba.</pre>
+<div class="section-head" style="margin-top:28px"><div><h2>Configuración de negocios</h2><p class="section-sub">Información, catálogo, recursos y conexión de cada empresa.</p></div></div><label for="businessList">Negocio seleccionado</label><select id="businessList"></select><button id="newBusiness" type="button">+ Crear negocio</button>
+<div class="form-grid"><div><label for="businessId">ID del negocio</label><input id="businessId" placeholder="mi-negocio"></div><div><label for="businessName">Nombre</label><input id="businessName" placeholder="Nombre del negocio"></div><div><label for="businessType">Tipo de negocio</label><input id="businessType" placeholder="Ej.: tienda de tecnología"></div><div><label for="businessNotificationTopic">Tópico ntfy (opcional)</label><input id="businessNotificationTopic" placeholder="nombre-unico-del-negocio"></div>
+<div class="full"><label for="businessPhoneNumberId">Phone Number ID de YCloud</label><input id="businessPhoneNumberId" placeholder="Se añadirá después de conectar YCloud"><small>Identificador del número empresarial, no el número del cliente.</small></div><div class="full"><label for="businessKnowledge">Información y reglas del negocio</label><textarea id="businessKnowledge" rows="7"></textarea></div><div class="full"><label for="businessCatalog">Catálogo de productos y precios (opcional)</label><textarea id="businessCatalog" rows="8" placeholder="Producto — Categoría — Precio&#10;Ej.: Olla arrocera — Hogar — S/79"></textarea><small>Un producto por línea. Máximo 60 000 caracteres.</small></div><div class="full"><label for="businessMedia">Imágenes (JSON opcional)</label><textarea id="businessMedia" rows="5" placeholder='{"base":"https://.../","files":{"carta1":["Carta","carta.jpg"]}}'></textarea></div></div>
+<button id="saveBusiness" type="button">Guardar cambios</button><p id="saveStatus" role="status"></p><small>Los cambios se guardan en Cloudflare KV. El ID de un negocio existente no se puede cambiar.</small></div></section>
+<section class="section"><div class="section-head"><div><h2>Laboratorio de conversaciones</h2><p class="section-sub">Prueba las respuestas de Gemini sin enviar mensajes a WhatsApp.</p></div><div class="eyebrow">TEST ENVIRONMENT</div></div><form id="form"><label for="chatBusiness">Probar atención de</label><select id="chatBusiness"></select><input id="message" placeholder="Escribe un mensaje de prueba..." maxlength="2000" required><button id="send" type="submit">Enviar mensaje</button><button id="reset" type="button">Nueva conversación</button></form><div style="margin-top:24px"><h3 class="conversation-title">Conversación</h3><div id="result" class="conversation">Aquí aparecerá la conversación con Gemini.</div></div><small>Memoria temporal: conserva los últimos mensajes mientras esta página permanezca abierta. Al recargar, comienza de nuevo. Todavía no está conectado a WhatsApp.</small></section><footer class="eyebrow" style="text-align:center;margin-top:28px">MULTIBOT · ADMIN CONSOLE</footer></main>
   <script>
     const form = document.getElementById("form");
     const input = document.getElementById("message");
