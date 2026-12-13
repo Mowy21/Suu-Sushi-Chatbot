@@ -725,7 +725,7 @@ export default {
 
           // Una vez reportado el adelanto, la conversación queda bajo atención humana.
           // No se procesa ni se envía otra respuesta automática en esta conversación.
-          if (saved?.handoffRequired === true || persistentMemory?.stage === "adelanto_reportado") {
+          if (saved?.handoffRequired === true || (persistentMemory?.stage === "adelanto_reportado" && saved?.summaryAwaitingConfirmation !== true)) {
             return json({
               ok: true,
               blocked: true,
@@ -904,7 +904,11 @@ export default {
           const completedHistory = [...persistentHistory, { role: "model", text: reply }].slice(-20);
           const memory = buildDysonOrderMemory(completedHistory);
           const awaitingSummaryConfirmation = isPaymentReported || savedConversationState?.summaryAwaitingConfirmation === true;
-          const pendingSummary = isPaymentReported ? reply : (savedConversationState?.pendingSummary || null);
+          const pendingSummary = isPaymentReported
+            ? reply
+            : (savedConversationState?.summaryAwaitingConfirmation && /confirmas|resumen del pedido/i.test(reply)
+              ? reply
+              : (savedConversationState?.pendingSummary || null));
           const conversationState = {
             businessId: business.id,
             history: completedHistory,
