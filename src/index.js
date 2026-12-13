@@ -328,7 +328,50 @@ function getMediaForMessage(message, business, history = []) {
 }
 
 
-async function verifyYCloudSignature(rawBody, signatureHeader, secret) {
+
+function normalizeYCloudPhone(value) {
+  return String(value || "").replace(/\\D/g, "");
+}
+
+async function identifyYCloudBusiness(env, event) {
+  const inbound = event && event.whatsappInboundMessage;
+  if (!inbound || typeof inbound !== "object") return null;
+
+  // Datos verificados de Dyson Store en YCloud. El webhook entrega wabaId y "to",
+  // no el Phone Number ID; por eso se comprueban ambos campos del evento.
+  const routing = [{
+    businessId: "dyson-store",
+    wabaId: "2604431649987626",
+    businessPhone: "51916449991",
+    phoneNumberId: "1262993700237151"
+  }];
+
+  const wabaId = String(inbound.wabaId || "");
+  const destination = normalizeYCloudPhone(inbound.to);
+  const route = routing.find(item =>
+    item.wabaId === wabaId &&
+    normalizeYCloudPhone(item.businessPhone) === destination
+  );
+  if (!route) return null;
+
+  const business = await env.BUSINESSES_KV.get("business:" + route.businessId, "json");
+  if (!business) return null;
+  if (business.whatsappPhoneNumberId &&
+      business.whatsappPhoneNumberId !== route.phoneNumberId) return null;
+
+  return {
+    businessId: business.id,
+    businessName: business.name,
+    phoneNumberId: route.phoneNumberId,
+    wabaId,
+    businessPhone: inbound.to,
+    customerPhone: inbound.from || "",
+    customerName: inbound.customerProfile?.name || "",
+    messageType: inbound.type || "unknown",
+    messageText: inbound.type === "text" ? (inbound.text?.body || "") : ""
+  };
+}
+\nasync function verifyYCloudSignature(rawBody, signatureHeader, secret) {
   if (!secret || !signatureHeader) return false;
   const parts = signatureHeader.split(",").map(part => part.trim().split("=", 2));
   const timestamps = parts.filter(([key]) => key === "t").map(([, value]) => value);
@@ -395,12 +438,25 @@ export default {
         const eventKey = "ycloud:event:" + event.id;
         const existing = await env.BUSINESSES_KV.get(eventKey);
         if (!existing) {
+          const routing = event.type === "whatsapp.inbound_message.received"
+            ? await identifyYCloudBusiness(env, event)
+            : null;
           await env.BUSINESSES_KV.put(eventKey, JSON.stringify({
             id: event.id,
             type: event.type,
             receivedAt: new Date().toISOString(),
+            businessId: routing?.businessId || null,
+            businessName: routing?.businessName || null,
+            routingStatus: routing ? "matched" : (event.type === "whatsapp.inbound_message.received" ? "unmatched" : "not_applicable"),
+            inbound: routing,
             payload: event
           }), { expirationTtl: 604800 });
+          if (routing) {
+            console.log("YCloud mensaje identificado:", routing.businessName,
+              "cliente:", routing.customerPhone, "tipo:", routing.messageType);
+          } else if (event.type === "whatsapp.inbound_message.received") {
+            console.warn("YCloud mensaje recibido sin negocio coincidente:", event.id);
+          }
         }
         console.log("YCloud webhook recibido:", event.type, "evento:", event.id);
         return new Response(null, { status: 204 });
@@ -444,6 +500,32 @@ export default {
             if (item) businesses.push(item);
           }
           return json({ ok: true, businesses });
+        }
+
+        if (url.pathname === "/api/ycloud/events" && request.method === "GET") {
+          const listed = await env.BUSINESSES_KV.list({ prefix: "ycloud:event:", limit: 25 });
+          const events = [];
+          for (const key of listed.keys || []) {
+            const stored = await env.BUSINESSES_KV.get(key.name, "json");
+            if (!stored) continue;
+            events.push({
+              id: stored.id,
+              type: stored.type,
+              receivedAt: stored.receivedAt,
+              businessId: stored.businessId,
+              businessName: stored.businessName,
+              routingStatus: stored.routingStatus,
+              inbound: stored.inbound ? {
+                customerPhone: stored.inbound.customerPhone,
+                customerName: stored.inbound.customerName,
+                businessPhone: stored.inbound.businessPhone,
+                messageType: stored.inbound.messageType,
+                messageText: stored.inbound.messageText
+              } : null
+            });
+          }
+          events.sort((a, b) => String(b.receivedAt).localeCompare(String(a.receivedAt)));
+          return json({ ok: true, events, count: events.length });
         }
 
         if (url.pathname === "/api/automation/diagnostics" && request.method === "GET") {
