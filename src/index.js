@@ -429,9 +429,11 @@ export default {
         if (!business) throw new Error("No se encontró la configuración de Suu Sushi.");
 
         if (!(await getGlobalAutomationEnabled(env))) {
+          await env.BUSINESSES_KV.put(processedKey, "paused", { expirationTtl: 60 * 60 * 24 });
           return json({ ok: true, received: true, replied: false, reason: "global_automation_paused" });
         }
         if (!(await getBusinessAutomationEnabled(env, business))) {
+          await env.BUSINESSES_KV.put(processedKey, "paused", { expirationTtl: 60 * 60 * 24 });
           return json({ ok: true, received: true, replied: false, reason: "business_automation_paused" });
         }
 
@@ -530,7 +532,7 @@ export default {
           const id = String(body.id || "").trim().toLowerCase();
           if (!validBusiness(body, id)) return json({ ok: false, error: "Completa ID, nombre, tipo e información. El ID debe usar letras minúsculas, números o guiones." }, 400);
           if (ids.includes(id)) return json({ ok: false, error: "Ya existe un negocio con ese ID." }, 409);
-          const business = { id, name: body.name.trim(), type: body.type.trim(), knowledge: body.knowledge, catalog: typeof body.catalog === "string" ? body.catalog : "", media: body.media && typeof body.media === "object" ? body.media : null, notificationTopic: typeof body.notificationTopic === "string" ? body.notificationTopic.trim() : "", whatsappPhoneNumberId: typeof body.whatsappPhoneNumberId === "string" ? body.whatsappPhoneNumberId.trim() : "" };
+          const business = { id, name: body.name.trim(), type: body.type.trim(), knowledge: body.knowledge, catalog: typeof body.catalog === "string" ? body.catalog : "", media: body.media && typeof body.media === "object" ? body.media : null, notificationTopic: typeof body.notificationTopic === "string" ? body.notificationTopic.trim() : "", whatsappPhoneNumberId: typeof body.whatsappPhoneNumberId === "string" ? body.whatsappPhoneNumberId.trim() : "", automationEnabled: true };
           await env.BUSINESSES_KV.put("business:" + id, JSON.stringify(business));
           await env.BUSINESSES_KV.put("businesses:index", JSON.stringify([...ids, id]));
           return json({ ok: true, business });
@@ -541,7 +543,8 @@ export default {
           if (!ids.includes(id)) return json({ ok: false, error: "No se encontró ese negocio." }, 404);
           const body = await request.json();
           if (!validBusiness(body, id)) return json({ ok: false, error: "Nombre, tipo e información son obligatorios. Máximo 30 000 caracteres de información." }, 400);
-          const business = { id, name: body.name.trim(), type: body.type.trim(), knowledge: body.knowledge, catalog: typeof body.catalog === "string" ? body.catalog : "", media: body.media && typeof body.media === "object" ? body.media : null, notificationTopic: typeof body.notificationTopic === "string" ? body.notificationTopic.trim() : "", whatsappPhoneNumberId: typeof body.whatsappPhoneNumberId === "string" ? body.whatsappPhoneNumberId.trim() : "" };
+          const previousBusiness = await env.BUSINESSES_KV.get("business:" + id, "json");
+          const business = { id, name: body.name.trim(), type: body.type.trim(), knowledge: body.knowledge, catalog: typeof body.catalog === "string" ? body.catalog : "", media: body.media && typeof body.media === "object" ? body.media : null, notificationTopic: typeof body.notificationTopic === "string" ? body.notificationTopic.trim() : "", whatsappPhoneNumberId: typeof body.whatsappPhoneNumberId === "string" ? body.whatsappPhoneNumberId.trim() : "", automationEnabled: previousBusiness?.automationEnabled !== false };
           await env.BUSINESSES_KV.put("business:" + id, JSON.stringify(business));
           return json({ ok: true, business });
         }
@@ -837,7 +840,6 @@ export default {
         fillBusiness(adminBusinesses.find(b => b.id === businessList.value));
         await refreshAutomationControls();
       } else { businessList.disabled = true; fillBusiness(null); }
-      await refreshAutomationControls();
     }
     document.getElementById("adminLogin").addEventListener("click", async () => {
       adminStatus.textContent = "Comprobando acceso...";
