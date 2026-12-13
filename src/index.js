@@ -683,7 +683,8 @@ export default {
       document.getElementById("businessId").disabled = Boolean(b);
       document.getElementById("businessName").value = b ? b.name : "";
       document.getElementById("businessType").value = b ? b.type : "";
-      document.getElementById("businessNotificationTopic").value = b && b.notificationTopic ? b.notificationTopic : (b && b.id === "dyson-store" ? "dyson-alert-7k9p2x-m4v8q6-t3n5" : "");\n      document.getElementById("businessPhoneNumberId").value = b && b.whatsappPhoneNumberId ? b.whatsappPhoneNumberId : "";
+      document.getElementById("businessNotificationTopic").value = b && b.notificationTopic ? b.notificationTopic : (b && b.id === "dyson-store" ? "dyson-alert-7k9p2x-m4v8q6-t3n5" : "");
+      document.getElementById("businessPhoneNumberId").value = b && b.whatsappPhoneNumberId ? b.whatsappPhoneNumberId : "";
       document.getElementById("businessKnowledge").value = b ? b.knowledge : "";
       document.getElementById("businessCatalog").value = b && typeof b.catalog === "string" ? b.catalog : "";
       document.getElementById("businessMedia").value = b && b.media ? JSON.stringify(b.media, null, 2) : "";
@@ -766,7 +767,7 @@ export default {
         }
         lines.push("");
         lines.push("Estas pruebas no envían mensajes ni consumen Gemini.");
-        output.textContent = lines.join("\n");
+        output.textContent = lines.join("\\n");
       } catch (error) {
         output.textContent = "No se pudo ejecutar la prueba: " + error.message;
       } finally {
