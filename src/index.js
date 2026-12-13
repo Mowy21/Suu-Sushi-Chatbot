@@ -843,6 +843,12 @@ export default {
           result.textContent += "\\n\\nError: " + (data.error || "No se recibió respuesta.");
           return;
         }
+        if (data.blocked) {
+          history.pop();
+          showConversation();
+          result.textContent += "\\n\\nPRUEBA CORRECTA: " + data.message + " (" + data.reason + ")";
+          return;
+        }
         history.push({ role: "model", text: data.reply, media: Array.isArray(data.media) ? data.media : [] });
         showConversation();
       } catch {
