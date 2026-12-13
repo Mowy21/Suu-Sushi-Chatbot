@@ -88,11 +88,15 @@ function validBusiness(data, id) {
   return data && typeof data.name === "string" && data.name.trim().length > 0 &&
     typeof data.type === "string" && data.type.trim().length > 0 &&
     typeof data.knowledge === "string" && data.knowledge.length <= 30000 &&
+    (data.catalog === undefined || (typeof data.catalog === "string" && data.catalog.length <= 60000)) &&
     /^[a-z0-9-]{2,40}$/.test(id);
 }
 
 function buildSystemPrompt(business) {
-  return `${CORE_PROMPT}\n\nINFORMACIÓN DEL NEGOCIO\n- Nombre: ${business.name}.\n- Tipo de negocio: ${business.type}.\n\nINFORMACIÓN Y REGLAS ESPECÍFICAS:\n${business.knowledge}\n\nResponde usando únicamente la información de este negocio. Si falta un dato, no lo inventes; indica que debe confirmarlo el equipo.`;
+  const catalog = typeof business.catalog === "string" && business.catalog.trim()
+    ? "\n\nCATÁLOGO DE PRODUCTOS Y PRECIOS:\n" + business.catalog + "\n\nUsa este catálogo para responder consultas sobre productos y precios. No inventes productos, precios ni características. La presencia de un producto en el catálogo no garantiza stock; el equipo debe confirmar disponibilidad."
+    : "";
+  return CORE_PROMPT + "\n\nINFORMACIÓN DEL NEGOCIO\n- Nombre: " + business.name + ".\n- Tipo de negocio: " + business.type + ".\n\nINFORMACIÓN Y REGLAS ESPECÍFICAS:\n" + business.knowledge + catalog + "\n\nResponde usando únicamente la información de este negocio. Si falta un dato, no lo inventes; indica que debe confirmarlo el equipo.";
 }
 
 function getMediaForMessage(message, business) {
@@ -138,7 +142,7 @@ export default {
           const id = String(body.id || "").trim().toLowerCase();
           if (!validBusiness(body, id)) return json({ ok: false, error: "Completa ID, nombre, tipo e información. El ID debe usar letras minúsculas, números o guiones." }, 400);
           if (ids.includes(id)) return json({ ok: false, error: "Ya existe un negocio con ese ID." }, 409);
-          const business = { id, name: body.name.trim(), type: body.type.trim(), knowledge: body.knowledge, media: body.media && typeof body.media === "object" ? body.media : null };
+          const business = { id, name: body.name.trim(), type: body.type.trim(), knowledge: body.knowledge, catalog: typeof body.catalog === "string" ? body.catalog : "", media: body.media && typeof body.media === "object" ? body.media : null };
           await env.BUSINESSES_KV.put("business:" + id, JSON.stringify(business));
           await env.BUSINESSES_KV.put("businesses:index", JSON.stringify([...ids, id]));
           return json({ ok: true, business });
@@ -149,7 +153,7 @@ export default {
           if (!ids.includes(id)) return json({ ok: false, error: "No se encontró ese negocio." }, 404);
           const body = await request.json();
           if (!validBusiness(body, id)) return json({ ok: false, error: "Nombre, tipo e información son obligatorios. Máximo 30 000 caracteres de información." }, 400);
-          const business = { id, name: body.name.trim(), type: body.type.trim(), knowledge: body.knowledge, media: body.media && typeof body.media === "object" ? body.media : null };
+          const business = { id, name: body.name.trim(), type: body.type.trim(), knowledge: body.knowledge, catalog: typeof body.catalog === "string" ? body.catalog : "", media: body.media && typeof body.media === "object" ? body.media : null };
           await env.BUSINESSES_KV.put("business:" + id, JSON.stringify(business));
           return json({ ok: true, business });
         }
@@ -288,7 +292,9 @@ export default {
         <label for="businessId">ID (ej.: mi-negocio)</label><input id="businessId" placeholder="mi-negocio">
         <label for="businessName">Nombre</label><input id="businessName" placeholder="Nombre del negocio">
         <label for="businessType">Tipo de negocio</label><input id="businessType" placeholder="Ej.: tienda de ropa">
-        <label for="businessKnowledge">Información y reglas del negocio</label><textarea id="businessKnowledge" rows="9" style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #b9d9cc;border-radius:9px;font:14px Arial"></textarea>
+        <label for="businessKnowledge">Información y reglas del negocio</label><textarea id="businessKnowledge" rows="7" style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #b9d9cc;border-radius:9px;font:14px Arial"></textarea>
+        <label for="businessCatalog">Catálogo de productos y precios (opcional)</label><textarea id="businessCatalog" rows="10" placeholder="Producto — Categoría — Precio&#10;Ej.: Olla arrocera — Hogar — S/79" style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #b9d9cc;border-radius:9px;font:14px Arial"></textarea>
+        <small>Un producto por línea. Puedes pegar aquí el catálogo completo. Máximo 60 000 caracteres.</small>
         <label for="businessMedia">Imágenes (JSON opcional)</label><textarea id="businessMedia" rows="5" placeholder='{"base":"https://.../","files":{"carta1":["Carta","carta.jpg"]}}' style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #b9d9cc;border-radius:9px;font:14px monospace"></textarea>
         <button id="saveBusiness" type="button">Guardar negocio</button>
         <p id="saveStatus" role="status" style="font-size:14px;white-space:pre-wrap;margin:10px 0;color:#245b45"></p>
@@ -378,6 +384,7 @@ export default {
       document.getElementById("businessName").value = b ? b.name : "";
       document.getElementById("businessType").value = b ? b.type : "";
       document.getElementById("businessKnowledge").value = b ? b.knowledge : "";
+      document.getElementById("businessCatalog").value = b && typeof b.catalog === "string" ? b.catalog : "";
       document.getElementById("businessMedia").value = b && b.media ? JSON.stringify(b.media, null, 2) : "";
     }
     async function loadBusinesses() {
@@ -410,7 +417,7 @@ export default {
       status.textContent = "Enviando información a Cloudflare KV...";
       try {
         const id = document.getElementById("businessId").value.trim().toLowerCase();
-        const body = { id, name: document.getElementById("businessName").value, type: document.getElementById("businessType").value, knowledge: document.getElementById("businessKnowledge").value, media: null };
+        const body = { id, name: document.getElementById("businessName").value, type: document.getElementById("businessType").value, knowledge: document.getElementById("businessKnowledge").value, catalog: document.getElementById("businessCatalog").value, media: null };
         const mediaText = document.getElementById("businessMedia").value.trim();
         if (mediaText) body.media = JSON.parse(mediaText);
         const path = editingId ? "/api/businesses/" + editingId : "/api/businesses";
