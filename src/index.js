@@ -158,9 +158,10 @@ function buildSystemPrompt(business) {
 - Cuando pregunten por envíos, explica de forma breve que se realizan mediante SHALOM y que el tiempo estimado de llegada es de 24 a 72 horas, dependiendo del destino. No garantices una fecha exacta.
 - Si preguntan cómo comprar, explica el proceso: se separa el producto con un adelanto de S/15.00, que se descuenta del precio total; luego se registran los datos y se coordina el envío por SHALOM.
 - Cuando el cliente confirme que desea separar o comprar, recopila los datos de registro en este orden y de forma conversacional, solicitando solo un dato o grupo pequeño por mensaje: nombre completo, DNI, número de celular, destino/agencia de SHALOM y departamento del Perú. Conserva los datos ya proporcionados y no los vuelvas a pedir.
-- Después de recopilar los datos, indica que para separar el producto se requiere un adelanto de S/15.00. Los medios informados son Yape, Plin o transferencia bancaria. Datos de pago proporcionados por el negocio: Yape 916449991, titular indicado: Angel Mor; BCP 19439640957069. No inventes otros medios ni datos bancarios.
-- Aclara que el adelanto se descuenta del precio total. No calcules el saldo si no tienes el precio total confirmado.
-- Nunca afirmes que recibiste o verificaste el pago por el simple hecho de que el cliente diga que pagó o envíe una captura. Solo el personal puede confirmar el pago. No confirmes el pedido como registrado hasta que el equipo valide el adelanto.
+- MUY IMPORTANTE: recibir la ubicación o destino NO termina la conversación ni significa que debas dejar de responder. Continúa con el proceso de venta y no derives automáticamente al cliente ni cierres la atención.
+- Cuando ya tengas los datos necesarios para registrar la solicitud, explica que para separar el producto se requiere un adelanto de S/15.00, que se descuenta del precio total, y envía los datos de pago: Yape 916449991 (titular indicado: Angel Mor), Plin o transferencia BCP 19439640957069. No inventes otros datos de pago. Si el cliente todavía no indicó nombre completo, DNI o celular, solicita los datos faltantes de forma breve antes de cerrar el registro.
+- Después de enviar los datos de pago, invita al cliente a realizar el adelanto de S/15.00 y a enviar el comprobante por este chat. No vuelvas a pedir la ubicación si ya la proporcionó.
+- Si el cliente afirma que realizó el pago o envía un comprobante, agradece y dile que el personal verificará el abono para continuar con el registro y coordinar el envío por SHALOM. En ese momento se enviará una notificación interna al personal. No afirmes que el pago fue recibido, validado ni que el pedido está confirmado: eso solo puede hacerlo el personal.
 - Tras la confirmación humana del pago, el equipo podrá registrar el pedido y coordinar el despacho por SHALOM. No simules esa confirmación ni afirmes que el despacho ya se realizó.
 - Cuando el equipo confirme el despacho, se compartirá el comprobante/voucher y el número de seguimiento. La referencia operativa indicada por el negocio es enviarlos el mismo día antes de la medianoche, una vez realizado el despacho; no prometas ese plazo si no está confirmado por el equipo.
 - Al recibir una dirección o destino, activa la notificación interna configurada para Dyson Store. Si el cliente pide hablar con un asesor, solicita atención humana y no inventes que ya fue transferido.
@@ -575,8 +576,12 @@ export default {
         const locationLooksProvided = textLooksLikePlace(message) ||
           (locationWasRequested && await classifyDeliveryLocationMessage(message, env.GEMINI_API_KEY));
         const isAdvisorRequest = /\b(hablar con (?:un|una) (?:asesor|persona|humano|vendedor)|quiero (?:hablar|comunicarme) con (?:un|una) (?:asesor|persona|humano|vendedor)|(?:necesito|quiero) (?:un|una) asesor|asesor(?:a)?(?:\s+(?:humano|personal))?|atenci[oó]n personalizada|representante|persona real|agente humano|me atiende alguien|puedo hablar con alguien|comunicarme con alguien)\b/i.test(message);
+        const isPaymentReported = /\b(ya (?:te )?pagu[eé]|acabo de pagar|realic[eé] el pago|pago realizado|te envi[eé] (?:el )?(?:voucher|v[oó]ucher|comprobante)|adjunto (?:el )?(?:voucher|comprobante)|aqu[ií] est[aá] (?:el )?(?:voucher|comprobante)|yape(?:e|[eé])?\s*[:\-]?\s*15|transferencia (?:realizada|hecha|enviada))\b/i.test(message);
         const locationNotificationNeeded = locationWasRequested && !locationAlreadyProvided && locationLooksProvided;
-        const notificationReason = locationNotificationNeeded ? "ubicacion" : (isAdvisorRequest ? "asesor" : null);
+        // Dyson avisa al personal cuando el cliente reporta el adelanto; Suu Sushi conserva su alerta por ubicación.
+        const notificationReason = isAdvisorRequest ? "asesor" :
+          (business.id === "dyson-store" ? (isPaymentReported ? "adelanto_reportado" : null) :
+          (locationNotificationNeeded ? "ubicacion" : null));
         let notificationSent = null;
         if (notificationReason && business.notificationTopic) {
           notificationSent = await sendBusinessAttentionNotification(business.notificationTopic, business.name);
