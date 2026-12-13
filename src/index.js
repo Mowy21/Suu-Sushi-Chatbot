@@ -138,7 +138,7 @@ function buildSystemPrompt(business) {
   const catalog = typeof business.catalog === "string" && business.catalog.trim()
     ? "\n\nCATÁLOGO DE PRODUCTOS Y PRECIOS:\n" + business.catalog + "\n\nUsa este catálogo para responder consultas sobre productos y precios. No inventes productos, precios ni características. La presencia de un producto en el catálogo no garantiza stock; el equipo debe confirmar disponibilidad."
     : "";
-  const purchaseWorkflow = business.id === "dyson-store" ? `\n\nPROCESO DE COMPRA DE DYSON STORE (EXCLUSIVO DE ESTE NEGOCIO)\n- Dyson Store realiza únicamente envíos a domicilio. Nunca ofrezcas ni preguntes por recojo en tienda.\n- Cuando el cliente diga que quiere comprar un producto, inicia inmediatamente este flujo, sin volver a preguntarle si desea conocer detalles o coordinar la compra.\n- Sigue este orden, haciendo UNA sola pregunta por mensaje y esperando la respuesta antes de avanzar:\n  1. Si aún no tienes su nombre, pregunta: "¡Perfecto! ¿Me brinda su nombre para continuar, por favor?"\n  2. Después de recibir el nombre, pregunta: "¿Qué método de pago utilizará?"\n  3. Después de recibir el método de pago, pregunta: "¿Me brinda su ubicación, por favor, para coordinar el envío?"\n  4. Después de recibir la ubicación, resume brevemente el producto, precio, nombre, método de pago y ubicación, y comunica que con esos datos el personal de Dyson Store continuará la coordinación para cerrar la venta.\n- Ejemplo: "Quiero el Funko de Luffy" → pedir nombre; nombre recibido → preguntar método de pago; "Yape" → pedir ubicación; ubicación recibida → cerrar recopilación y pasar al equipo.\n- Si el cliente ya proporcionó algún dato, no lo vuelvas a pedir; continúa con el siguiente dato pendiente.\n- Mantén el producto elegido y su precio en el contexto. No inventes métodos de pago aceptados, costo de envío, stock ni tiempos de entrega.\n- No confirmes que el pedido, pago o envío están aprobados. La disponibilidad y coordinación final corresponden al personal.\n- No afirmes que se envió una notificación ni que el personal ya fue contactado: el sistema todavía no tiene una función de notificación conectada. Usa una frase honesta indicando que el personal continuará la coordinación.` : "";
+  const purchaseWorkflow = business.id === "dyson-store" ? `\n\nPROCESO DE COMPRA DE DYSON STORE (EXCLUSIVO DE ESTE NEGOCIO)\n- Dyson Store realiza únicamente envíos a domicilio. Nunca ofrezcas ni preguntes por recojo en tienda.\n- Cuando el cliente diga que quiere comprar un producto, inicia inmediatamente este flujo, sin volver a preguntarle si desea conocer detalles o coordinar la compra.\n- Sigue este orden, haciendo UNA sola pregunta por mensaje y esperando la respuesta antes de avanzar:\n  1. Si aún no tienes su nombre, pregunta: "¡Perfecto! ¿Me brinda su nombre para continuar, por favor?"\n  2. Después de recibir el nombre, pregunta: "¿Qué método de pago utilizará?"\n  3. Después de recibir el método de pago, pregunta: "¿Me brinda su ubicación, por favor, para coordinar el envío?"\n  4. Después de recibir la ubicación, resume brevemente el producto, precio, nombre, método de pago y ubicación, y comunica que con esos datos el personal de Dyson Store continuará la coordinación para cerrar la venta.\n- Ejemplo: "Quiero el Funko de Luffy" → pedir nombre; nombre recibido → preguntar método de pago; "Yape" → pedir ubicación; ubicación recibida → cerrar recopilación y pasar al equipo.\n- Si el cliente ya proporcionó algún dato, no lo vuelvas a pedir; continúa con el siguiente dato pendiente.\n- Mantén el producto elegido y su precio en el contexto. No inventes métodos de pago aceptados, costo de envío, stock ni tiempos de entrega.\n- No confirmes que el pedido, pago o envío están aprobados. La disponibilidad y coordinación final corresponden al personal.\n- Cuando recibas la ubicación, indica brevemente que el equipo continuará la coordinación. El sistema enviará un aviso interno al personal; no menciones detalles técnicos ni afirmes que el pedido está confirmado.` : "";
   return CORE_PROMPT + "\\n\\nINFORMACIÓN DEL NEGOCIO\\n- Nombre: " + business.name + ".\\n- Tipo de negocio: " + business.type + ".\\n\\nINFORMACIÓN Y REGLAS ESPECÍFICAS:\\n" + business.knowledge + catalog + purchaseWorkflow + "\\n\\nResponde usando únicamente la información de este negocio. Si falta un dato, no lo inventes; indica que debe confirmarlo el equipo.";
 }
 
@@ -323,16 +323,23 @@ export default {
 
         if (!reply) return json({ ok: false, error: "Gemini no devolvió texto. Intenta nuevamente." }, 502);
 
-        // Notificar solo cuando Dyson Store acaba de recibir la ubicación solicitada.
-        const previousAssistantMessage = Array.isArray(body.history)
-          ? [...body.history].reverse().find(item => item && item.role === "model" && typeof item.text === "string")
-          : null;
-        const locationWasRequested = previousAssistantMessage && /ubicaci[oó]n/i.test(previousAssistantMessage.text);
-        if (business.id === "dyson-store" && locationWasRequested) {
-          await sendDysonAttentionNotification(env);
+        // Avisar cuando el cliente responde después de que Dyson Store solicitó su ubicación.
+        const conversationHistory = Array.isArray(body.history) ? body.history : [];
+        const previousAssistantMessage = [...conversationHistory].reverse().find(item =>
+          item &&
+          (item.role === "model" || item.role === "assistant") &&
+          typeof item.text === "string"
+        );
+        const locationWasRequested = Boolean(
+          previousAssistantMessage && /ubicaci[oó]n|direcci[oó]n|d[oó]nde\s+(?:se\s+)?encuentra/i.test(previousAssistantMessage.text)
+        );
+        const locationLooksProvided = /\d|\b(calle|avenida|av\.?|jir[oó]n|jr\.?|pasaje|urbanizaci[oó]n|san\s+juan|surco|villa|sjl|s\.m\.p\.|mi\s+ubicaci[oó]n)\b/i.test(message);
+        let notificationSent = null;
+        if (business.id === "dyson-store" && locationWasRequested && locationLooksProvided) {
+          notificationSent = await sendDysonAttentionNotification(env);
         }
 
-        return json({ ok: true, businessId: business.id, reply, media });
+        return json({ ok: true, businessId: business.id, reply, media, notificationSent });
       } catch {
         return json({ ok: false, error: "No se pudo procesar el mensaje. Intenta nuevamente." }, 400);
       }
