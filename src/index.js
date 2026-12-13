@@ -327,12 +327,87 @@ function getMediaForMessage(message, business, history = []) {
   return [];
 }
 
+
+async function verifyYCloudSignature(rawBody, signatureHeader, secret) {
+  if (!secret || !signatureHeader) return false;
+  const parts = signatureHeader.split(",").map(part => part.trim().split("=", 2));
+  const timestamps = parts.filter(([key]) => key === "t").map(([, value]) => value);
+  const signatures = parts.filter(([key]) => key === "s").map(([, value]) => value);
+  if (timestamps.length !== 1 || !/^\d{1,12}$/.test(timestamps[0])) return false;
+  const timestamp = timestamps[0];
+  if (Math.abs(Math.floor(Date.now() / 1000) - Number(timestamp)) > 300) return false;
+  const encoder = new TextEncoder();
+  const prefix = encoder.encode(timestamp + ".");
+  const key = await crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const signedPayload = new Uint8Array(prefix.length + rawBody.length);
+  signedPayload.set(prefix, 0);
+  signedPayload.set(rawBody, prefix.length);
+  const digest = new Uint8Array(await crypto.subtle.sign("HMAC", key, signedPayload));
+  const expected = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+  return signatures.some(signature => {
+    if (!/^[a-fA-F0-9]{64}$/.test(signature)) return false;
+    let mismatch = 0;
+    for (let i = 0; i < expected.length; i++) mismatch |= expected.charCodeAt(i) ^ signature.toLowerCase().charCodeAt(i);
+    return mismatch === 0;
+  });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
     if (request.method === "OPTIONS") {
       return new Response(null, { headers: corsHeaders() });
+    }
+
+    // Receptor seguro de eventos YCloud. Guarda el evento antes de responder 2xx.
+    if (url.pathname === "/webhook/ycloud" && request.method === "GET") {
+      return new Response("YCloud webhook endpoint activo.", {
+        status: 200,
+        headers: { "content-type": "text/plain; charset=UTF-8" }
+      });
+    }
+
+    if (url.pathname === "/webhook/ycloud" && request.method === "POST") {
+      if (!env.YCLOUD_WEBHOOK_SECRET) {
+        console.error("Falta configurar YCLOUD_WEBHOOK_SECRET.");
+        return new Response("Webhook secret no configurado.", { status: 503 });
+      }
+      try {
+        const rawBody = new Uint8Array(await request.arrayBuffer());
+        if (rawBody.length === 0 || rawBody.length > 1024 * 1024) {
+          return new Response("Cuerpo vacío o demasiado grande.", { status: 413 });
+        }
+        const validSignature = await verifyYCloudSignature(rawBody, request.headers.get("YCloud-Signature"), env.YCLOUD_WEBHOOK_SECRET);
+        if (!validSignature) return new Response("Firma no válida.", { status: 401 });
+
+        let event;
+        try {
+          event = JSON.parse(new TextDecoder().decode(rawBody));
+        } catch {
+          return new Response("JSON no válido.", { status: 400 });
+        }
+        if (!event || typeof event.id !== "string" || typeof event.type !== "string") {
+          return new Response("Evento incompleto.", { status: 400 });
+        }
+        if (!env.BUSINESSES_KV) return new Response("Almacenamiento no disponible.", { status: 503 });
+
+        const eventKey = "ycloud:event:" + event.id;
+        const existing = await env.BUSINESSES_KV.get(eventKey);
+        if (!existing) {
+          await env.BUSINESSES_KV.put(eventKey, JSON.stringify({
+            id: event.id,
+            type: event.type,
+            receivedAt: new Date().toISOString(),
+            payload: event
+          }), { expirationTtl: 604800 });
+        }
+        console.log("YCloud webhook recibido:", event.type, "evento:", event.id);
+        return new Response(null, { status: 204 });
+      } catch (error) {
+        console.error("Error al recibir webhook YCloud:", error && error.message ? error.message : String(error));
+        return new Response("No se pudo guardar el evento.", { status: 503 });
+      }
     }
 
     // Verificación inicial del webhook de WhatsApp Cloud API.
