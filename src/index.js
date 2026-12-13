@@ -262,13 +262,23 @@ export default {
           }, 502);
         }
 
-        const reply = (data.candidates?.[0]?.content?.parts || [])
+        let reply = (data.candidates?.[0]?.content?.parts || [])
           .map(part => part.text || "")
           .join("")
           .trim();
 
+        const media = getMediaForMessage(message, business);
+        const normalizedMessage = message.normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").toLowerCase();
+        const isCartaRequest = /\\b(carta|menu)\\b/.test(normalizedMessage);
+        const isCartaMedia = media.length > 0 && media.every(item => /^carta/i.test(item.label));
+
+        // Para solicitudes de carta con imágenes de carta configuradas, usar una respuesta fija y breve.
+        if (isCartaRequest && isCartaMedia) {
+          reply = "¡Claro! Aquí tienes nuestra carta. ¿Cuál te interesa?";
+        }
+
         if (!reply) return json({ ok: false, error: "Gemini no devolvió texto. Intenta nuevamente." }, 502);
-        return json({ ok: true, businessId: business.id, reply, media: getMediaForMessage(message, business) });
+        return json({ ok: true, businessId: business.id, reply, media });
       } catch {
         return json({ ok: false, error: "No se pudo procesar el mensaje. Intenta nuevamente." }, 400);
       }
