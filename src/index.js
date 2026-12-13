@@ -330,7 +330,7 @@ function getMediaForMessage(message, business, history = []) {
 
 
 function normalizeYCloudPhone(value) {
-  return String(value || "").replace(/\\D/g, "");
+  return String(value || "").replace(/\D/g, "");
 }
 
 async function identifyYCloudBusiness(env, event) {
@@ -974,7 +974,7 @@ button{border:1px solid #f4f6fa;background:#f4f6fa;color:#090c11;border-radius:1
         }
         lines.push("");
         lines.push("Estas pruebas no envían mensajes ni consumen Gemini.");
-        output.textContent = lines.join("\\n");
+        output.textContent = lines.join("\n");
       } catch (error) {
         output.textContent = "No se pudo ejecutar la prueba: " + error.message;
       } finally {
