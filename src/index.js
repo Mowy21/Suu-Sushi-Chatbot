@@ -259,6 +259,33 @@ function getMediaForMessage(message, business, history = []) {
   return [];
 }
 
+async function sendKapsoText(env, phoneNumberId, to, body) {
+  if (!env.KAPSO_API_KEY) throw new Error("Falta configurar KAPSO_API_KEY en Cloudflare.");
+  const response = await fetch(
+    "https://api.kapso.ai/meta/whatsapp/v24.0/" + encodeURIComponent(phoneNumberId) + "/messages",
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-api-key": env.KAPSO_API_KEY
+      },
+      body: JSON.stringify({
+        messaging_product: "whatsapp",
+        recipient_type: "individual",
+        to,
+        type: "text",
+        text: { body }
+      })
+    }
+  );
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    console.error("kapso_send_failed", { status: response.status, error: data.error?.message || data.message || "Error de envío" });
+    throw new Error("Kapso rechazó el envío con estado " + response.status + ".");
+  }
+  return data;
+}
+
 async function verifyKapsoWebhookSignature(rawBody, signature, secret) {
   if (!signature || !secret) return false;
   try {
@@ -314,7 +341,7 @@ export default {
       return new Response("Verificación no autorizada.", { status: 403 });
     }
 
-    // Webhook de Kapso: valida firma y registra solo metadatos, nunca el contenido privado.
+    // Webhook de Kapso: valida la firma, procesa mensajes entrantes y responde por la API de Kapso.
     if (url.pathname === "/webhook/kapso" && request.method === "POST") {
       if (!env.KAPSO_WEBHOOK_SECRET) {
         console.error("kapso_webhook_missing_secret");
@@ -324,20 +351,9 @@ export default {
       const rawBody = await request.text();
       const signature = request.headers.get("x-webhook-signature") || "";
       const eventHeader = request.headers.get("x-webhook-event") || null;
-      const batchHeader = request.headers.get("x-webhook-batch") || null;
-      const validSignature = await verifyKapsoWebhookSignature(
-        rawBody,
-        signature,
-        env.KAPSO_WEBHOOK_SECRET
-      );
-
+      const validSignature = await verifyKapsoWebhookSignature(rawBody, signature, env.KAPSO_WEBHOOK_SECRET);
       if (!validSignature) {
-        console.warn("kapso_webhook_rejected", {
-          signaturePresent: Boolean(signature),
-          bodyLength: rawBody.length,
-          eventHeader,
-          batchHeader
-        });
+        console.warn("kapso_webhook_rejected", { signaturePresent: Boolean(signature), bodyLength: rawBody.length, eventHeader });
         return json({ ok: false, error: "Firma de Kapso no válida." }, 401);
       }
 
@@ -345,61 +361,115 @@ export default {
       try {
         payload = JSON.parse(rawBody);
       } catch {
-        console.warn("kapso_webhook_invalid_json", { bodyLength: rawBody.length });
         return json({ ok: false, error: "El webhook no contiene JSON válido." }, 400);
       }
 
       const eventName = eventHeader || payload.event || payload.type || null;
-      const isBatch = batchHeader === "true" || payload.batch === true;
-      const events = isBatch && Array.isArray(payload.data) ? payload.data.length : 1;
-      const dataKeys = payload.data && typeof payload.data === "object"
-        ? Object.keys(payload.data).slice(0, 20)
-        : [];
-      const messageLike = (item) => {
-        if (!item || typeof item !== "object") return null;
-        const candidate = item.message && typeof item.message === "object" ? item.message : item;
-        return {
-          keys: Object.keys(candidate).slice(0, 20),
-          messageType: typeof candidate.type === "string" ? candidate.type : null,
-          textType: typeof candidate.text,
-          textKeys: candidate.text && typeof candidate.text === "object"
-            ? Object.keys(candidate.text).slice(0, 15)
-            : [],
-          hasTextField: typeof candidate.text === "string" ||
-            typeof candidate.body === "string" ||
-            typeof candidate.content === "string",
-          hasLocationField: Boolean(candidate.location),
-          locationKeys: candidate.location && typeof candidate.location === "object"
-            ? Object.keys(candidate.location).slice(0, 12)
-            : [],
-          hasMediaField: Boolean(candidate.media || candidate.image || candidate.document)
-        };
-      };
-      const samples = Array.isArray(payload.data)
-        ? payload.data.slice(0, 3).map(messageLike)
-        : [messageLike(payload.data || payload)];
+      if (eventName !== "whatsapp.message.received") {
+        return json({ ok: true, received: true, ignored: true, event: eventName });
+      }
 
-      console.log("kapso_webhook_received", {
-        signatureValid: true,
-        bodyLength: rawBody.length,
-        event: eventName,
-        batch: isBatch,
-        eventsReceived: events,
-        payloadKeys: Object.keys(payload).slice(0, 20),
-        dataKeys,
-        samples
-      });
+      const incoming = payload.message && typeof payload.message === "object" ? payload.message : null;
+      const phoneNumberId = String(payload.phone_number_id || "");
+      const from = String(incoming?.from || "");
+      const messageId = String(incoming?.id || "");
+      const messageType = String(incoming?.type || "");
+      const messageText = messageType === "text" ? String(incoming?.text?.body || "").trim() : "";
 
-      return json({
-        ok: true,
-        received: true,
-        provider: "kapso",
-        signatureValid: true,
-        event: eventName,
-        batch: isBatch,
-        eventsReceived: events,
-        payloadKeys: Object.keys(payload).slice(0, 20)
-      });
+      if (!phoneNumberId || !from || !messageId) {
+        console.warn("kapso_message_missing_fields", {
+          hasPhoneNumberId: Boolean(phoneNumberId),
+          hasFrom: Boolean(from),
+          hasMessageId: Boolean(messageId),
+          messageType
+        });
+        return json({ ok: true, received: true, ignored: true, reason: "missing_message_fields" });
+      }
+
+      // Primera integración: procesamos mensajes de texto del número sandbox.
+      // Los demás tipos se reconocen y se dejan para la siguiente fase.
+      if (messageType !== "text" || !messageText) {
+        console.log("kapso_message_ignored", { messageType, hasText: Boolean(messageText) });
+        return json({ ok: true, received: true, ignored: true, reason: "unsupported_message_type" });
+      }
+
+      if (!env.KAPSO_API_KEY) {
+        console.error("kapso_api_key_missing");
+        return json({ ok: false, error: "Falta configurar KAPSO_API_KEY en Cloudflare." }, 503);
+      }
+      if (!env.GEMINI_API_KEY) {
+        console.error("gemini_api_key_missing");
+        return json({ ok: false, error: "Falta configurar GEMINI_API_KEY en Cloudflare." }, 503);
+      }
+      if (!env.BUSINESSES_KV) {
+        console.error("businesses_kv_missing");
+        return json({ ok: false, error: "Falta la conexión BUSINESSES_KV." }, 503);
+      }
+
+      const processedKey = "kapso:processed:" + messageId;
+      if (await env.BUSINESSES_KV.get(processedKey)) {
+        return json({ ok: true, received: true, duplicate: true });
+      }
+
+      try {
+        // Por ahora el sandbox está asociado a Suu Sushi. La asignación de números
+        // por negocio se añadirá al configurar cada nuevo número.
+        const business = await getBusiness(env, "suu-sushi");
+        if (!business) throw new Error("No se encontró la configuración de Suu Sushi.");
+
+        const conversationKey = "conversation:kapso:" + phoneNumberId + ":" + from;
+        const storedHistory = await env.BUSINESSES_KV.get(conversationKey, "json");
+        const history = Array.isArray(storedHistory) ? storedHistory : [];
+
+        const geminiResponse = await fetch(
+          "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+          {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "x-goog-api-key": env.GEMINI_API_KEY
+            },
+            body: JSON.stringify({
+              system_instruction: { parts: [{ text: buildSystemPrompt(business) }] },
+              contents: [
+                ...history.slice(-12).map(item => ({ role: item.role, parts: [{ text: item.text }] })),
+                { role: "user", parts: [{ text: messageText }] }
+              ],
+              generationConfig: { temperature: 0.4, maxOutputTokens: 350 }
+            })
+          }
+        );
+
+        const geminiData = await geminiResponse.json();
+        if (!geminiResponse.ok) {
+          console.error("kapso_gemini_failed", { status: geminiResponse.status, detail: geminiData.error?.message || "Gemini error" });
+          throw new Error("Gemini no pudo generar la respuesta.");
+        }
+
+        const reply = (geminiData.candidates?.[0]?.content?.parts || [])
+          .map(part => part.text || "")
+          .join("")
+          .trim();
+        if (!reply) throw new Error("Gemini devolvió una respuesta vacía.");
+
+        // En esta primera prueba se envía texto. El envío de la galería de imágenes
+        // se conectará después de verificar el recorrido completo de ida y vuelta.
+        await sendKapsoText(env, phoneNumberId, from, reply);
+
+        const updatedHistory = [
+          ...history,
+          { role: "user", text: messageText },
+          { role: "model", text: reply }
+        ].slice(-20);
+        await env.BUSINESSES_KV.put(conversationKey, JSON.stringify(updatedHistory), { expirationTtl: 60 * 60 * 24 * 30 });
+        await env.BUSINESSES_KV.put(processedKey, "1", { expirationTtl: 60 * 60 * 24 });
+
+        console.log("kapso_message_replied", { messageType, historyLength: updatedHistory.length });
+        return json({ ok: true, received: true, replied: true });
+      } catch (error) {
+        console.error("kapso_message_processing_failed", { error: error.message || "Unknown error" });
+        return json({ ok: false, received: true, error: "No se pudo procesar y responder el mensaje." }, 500);
+      }
     }
 
     if (url.pathname.startsWith("/api/")) {
