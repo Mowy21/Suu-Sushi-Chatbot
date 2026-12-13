@@ -222,7 +222,7 @@ export default {
           if (!ids.includes(id)) return json({ ok: false, error: "No se encontró ese negocio." }, 404);
           const body = await request.json();
           if (!validBusiness(body, id)) return json({ ok: false, error: "Nombre, tipo e información son obligatorios. Máximo 30 000 caracteres de información." }, 400);
-          const business = { id, name: body.name.trim(), type: body.type.trim(), knowledge: body.knowledge, catalog: typeof body.catalog === "string" ? body.catalog : "", media: body.media && typeof body.media === "object" ? body.media : null };
+          const business = { id, name: body.name.trim(), type: body.type.trim(), knowledge: body.knowledge, catalog: typeof body.catalog === "string" ? body.catalog : "", media: body.media && typeof body.media === "object" ? body.media : null, notificationTopic: typeof body.notificationTopic === "string" ? body.notificationTopic.trim() : "" };
           await env.BUSINESSES_KV.put("business:" + id, JSON.stringify(business));
           return json({ ok: true, business });
         }
