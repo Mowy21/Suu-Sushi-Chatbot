@@ -813,7 +813,7 @@ button{border:1px solid #f4f6fa;background:#f4f6fa;color:#090c11;border-radius:1
 <section class="section"><div class="section-head"><div><h2>Acceso administrativo</h2><p class="section-sub">Ingresa para gestionar la configuración de tus negocios.</p></div></div><div class="admin-access"><input id="adminPassword" type="password" placeholder="Contraseña de administrador" autocomplete="current-password"><button id="adminLogin" type="button">Entrar al panel</button></div><p id="adminStatus">El panel está protegido. La contraseña no se guarda en el navegador.</p>
 <div id="adminPanel" hidden><div class="section-head" style="margin-top:26px"><div><h2>Automatizaciones</h2><p class="section-sub">Control global y controles independientes por negocio.</p></div></div>
 <div class="control-grid"><section class="control-card"><strong>Control general del sistema</strong><label class="switch-line"><input id="globalAutomationToggle" type="checkbox"><span id="globalAutomationLabel">Cargando estado...</span></label><small>Al pausarlo, se detienen las respuestas automáticas de todos los negocios.</small></section><section class="control-card"><strong>Control del negocio seleccionado</strong><label class="switch-line"><input id="businessAutomationToggle" type="checkbox"><span id="businessAutomationLabel">Selecciona un negocio</span></label><small>Este control afecta únicamente al negocio seleccionado.</small></section></div>
-<p id="automationStatus" role="status" class="section-sub"></p><button id="runAutomationDiagnostics" type="button">Ejecutar diagnóstico de interruptores</button><pre id="automationDiagnosticsResult" role="status">Aún no se ha ejecutado la prueba.</pre>
+<p id="automationStatus" role="status" class="section-sub"></p><button id="runAutomationDiagnostics" type="button">Ejecutar diagnóstico de interruptores</button><pre id="automationDiagnosticsResult" role="status">Aún no se ha ejecutado la prueba.</pre><div class="section-head" style="margin-top:20px"><div><h2>Recepción de WhatsApp</h2><p class="section-sub">Consulta los últimos eventos recibidos por YCloud y comprueba si se identificaron como Dyson Store.</p></div></div><button id="checkYCloudEvents" type="button">Comprobar mensajes recibidos</button><pre id="ycloudEventsResult" role="status">Aún no se ha consultado la recepción.</pre>
 <div class="section-head" style="margin-top:28px"><div><h2>Configuración de negocios</h2><p class="section-sub">Información, catálogo, recursos y conexión de cada empresa.</p></div></div><label for="businessList">Negocio seleccionado</label><select id="businessList"></select><button id="newBusiness" type="button">+ Crear negocio</button>
 <div class="form-grid"><div><label for="businessId">ID del negocio</label><input id="businessId" placeholder="mi-negocio"></div><div><label for="businessName">Nombre</label><input id="businessName" placeholder="Nombre del negocio"></div><div><label for="businessType">Tipo de negocio</label><input id="businessType" placeholder="Ej.: tienda de tecnología"></div><div><label for="businessNotificationTopic">Tópico ntfy (opcional)</label><input id="businessNotificationTopic" placeholder="nombre-unico-del-negocio"></div>
 <div class="full"><label for="businessPhoneNumberId">Phone Number ID de YCloud</label><input id="businessPhoneNumberId" placeholder="Se añadirá después de conectar YCloud"><small>Identificador del número empresarial, no el número del cliente.</small></div><div class="full"><label for="businessKnowledge">Información y reglas del negocio</label><textarea id="businessKnowledge" rows="7"></textarea></div><div class="full"><label for="businessCatalog">Catálogo de productos y precios (opcional)</label><textarea id="businessCatalog" rows="8" placeholder="Producto — Categoría — Precio&#10;Ej.: Olla arrocera — Hogar — S/79"></textarea><small>Un producto por línea. Máximo 60 000 caracteres.</small></div><div class="full"><label for="businessMedia">Imágenes (JSON opcional)</label><textarea id="businessMedia" rows="5" placeholder='{"base":"https://.../","files":{"carta1":["Carta","carta.jpg"]}}'></textarea></div></div>
@@ -977,6 +977,40 @@ button{border:1px solid #f4f6fa;background:#f4f6fa;color:#090c11;border-radius:1
         output.textContent = lines.join("\\n");
       } catch (error) {
         output.textContent = "No se pudo ejecutar la prueba: " + error.message;
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    document.getElementById("checkYCloudEvents").addEventListener("click", async event => {
+      const button = event.currentTarget;
+      const output = document.getElementById("ycloudEventsResult");
+      button.disabled = true;
+      output.textContent = "Consultando eventos guardados...";
+      try {
+        const data = await adminRequest("/api/ycloud/events");
+        if (!data.events.length) {
+          output.textContent = "Todavía no hay eventos guardados. Envía un mensaje de prueba al WhatsApp de Dyson Store y vuelve a consultar.";
+          return;
+        }
+        const lines = ["EVENTOS RECIBIDOS: " + data.count, ""];
+        for (const item of data.events.slice(0, 10)) {
+          lines.push(item.type + " · " + item.receivedAt);
+          if (item.routingStatus === "matched") {
+            lines.push("IDENTIFICADO: " + item.businessName + " (" + item.businessId + ")");
+            lines.push("Cliente: " + (item.inbound?.customerPhone || "No disponible"));
+            lines.push("Mensaje: " + (item.inbound?.messageText || "[" + (item.inbound?.messageType || "sin texto") + "]"));
+          } else if (item.routingStatus === "unmatched") {
+            lines.push("SIN COINCIDENCIA: revisa WABA ID y número empresarial.");
+          } else {
+            lines.push("Evento recibido; no es un mensaje entrante.");
+          }
+          lines.push("");
+        }
+        lines.push("Esta consulta no genera respuestas de WhatsApp ni llama a Gemini.");
+        output.textContent = lines.join("\\n");
+      } catch (error) {
+        output.textContent = "No se pudo consultar: " + error.message;
       } finally {
         button.disabled = false;
       }
