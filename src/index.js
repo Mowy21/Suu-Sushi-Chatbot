@@ -775,7 +775,7 @@ export default {
           .join("")
           .trim();
 
-        const media = getMediaForMessage(message, business, body.history || []);
+        let media = getMediaForMessage(message, business, body.history || []);
         const normalizedMessage = message.normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").toLowerCase();
         const isCartaRequest = /\\b(carta|menu)\\b/.test(normalizedMessage);
         const isCartaMedia = media.length > 0 && media.every(item => /^carta/i.test(item.label));
