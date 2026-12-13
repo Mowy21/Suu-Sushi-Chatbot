@@ -181,6 +181,45 @@ async function sendBusinessAttentionNotification(topic, businessName) {
   }
 }
 
+// Extrae ubicaciones compartidas mediante WhatsApp Cloud API.
+// Separa este formato estructurado de los mensajes de texto normales.
+// La función queda lista para conectarse al webhook cuando se active WhatsApp.
+function extractWhatsAppLocationMessages(payload) {
+  const locations = [];
+  const entries = Array.isArray(payload?.entry) ? payload.entry : [];
+
+  for (const entry of entries) {
+    const changes = Array.isArray(entry?.changes) ? entry.changes : [];
+    for (const change of changes) {
+      const value = change?.value || {};
+      const messages = Array.isArray(value.messages) ? value.messages : [];
+      const phoneNumberId = value.metadata?.phone_number_id || null;
+
+      for (const message of messages) {
+        if (message?.type !== "location" || !message.location) continue;
+
+        const latitude = Number(message.location.latitude);
+        const longitude = Number(message.location.longitude);
+        if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) continue;
+        if (latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) continue;
+
+        locations.push({
+          phoneNumberId,
+          waId: message.from || null,
+          messageId: message.id || null,
+          timestamp: message.timestamp || null,
+          latitude,
+          longitude,
+          name: typeof message.location.name === "string" ? message.location.name : null,
+          address: typeof message.location.address === "string" ? message.location.address : null
+        });
+      }
+    }
+  }
+
+  return locations;
+}
+
 function getMediaForMessage(message, business, history = []) {
   if (!business?.media?.files) return [];
 
