@@ -155,7 +155,7 @@ function buildSystemPrompt(business) {
   return CORE_PROMPT + "\\n\\nINFORMACIÓN DEL NEGOCIO\\n- Nombre: " + business.name + ".\\n- Tipo de negocio: " + business.type + ".\\n\\nINFORMACIÓN Y REGLAS ESPECÍFICAS:\\n" + business.knowledge + catalog + purchaseWorkflow + "\\n\\nResponde usando únicamente la información de este negocio. Si falta un dato, no lo inventes; indica que debe confirmarlo el equipo.";
 }
 
-async function sendBusinessAttentionNotification(topic) {
+async function sendBusinessAttentionNotification(topic, businessName) {
   if (!topic || typeof topic !== "string") {
     console.error("El negocio no tiene un tópico ntfy configurado.");
     return false;
@@ -164,7 +164,7 @@ async function sendBusinessAttentionNotification(topic) {
     const response = await fetch("https://ntfy.sh/" + encodeURIComponent(topic), {
       method: "POST",
       headers: {
-        "Title": "Dyson Store",
+        "Title": businessName || "Atención",
         "Priority": "high",
         "Tags": "bell"
       },
@@ -372,7 +372,7 @@ export default {
         const locationLooksProvided = /\d|\b(calle|avenida|av\.?|jir[oó]n|jr\.?|pasaje|urbanizaci[oó]n|san\s+juan|surco|villa|sjl|s\.m\.p\.|mi\s+ubicaci[oó]n)\b/i.test(message);
         let notificationSent = null;
         if (locationWasRequested && locationLooksProvided && business.notificationTopic) {
-          notificationSent = await sendBusinessAttentionNotification(business.notificationTopic);
+          notificationSent = await sendBusinessAttentionNotification(business.notificationTopic, business.name);
         }
 
         return json({ ok: true, businessId: business.id, reply, media, notificationSent });
