@@ -371,7 +371,9 @@ async function identifyYCloudBusiness(env, event) {
     messageText: inbound.type === "text" ? (inbound.text?.body || "") : ""
   };
 }
-\nasync function verifyYCloudSignature(rawBody, signatureHeader, secret) {
+
+
+async function verifyYCloudSignature(rawBody, signatureHeader, secret) {
   if (!secret || !signatureHeader) return false;
   const parts = signatureHeader.split(",").map(part => part.trim().split("=", 2));
   const timestamps = parts.filter(([key]) => key === "t").map(([, value]) => value);
