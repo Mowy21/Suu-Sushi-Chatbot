@@ -506,19 +506,41 @@ export default {
 
         if (!reply) return json({ ok: false, error: "Gemini no devolvió texto. Intenta nuevamente." }, 502);
 
-        // Avisar cuando el cliente responde después de que Dyson Store solicitó su ubicación.
+        // Detecta si seguimos esperando la ubicación, aunque el cliente haga
+        // otra consulta antes de enviarla. No se notifica por preguntas o consultas.
         const conversationHistory = Array.isArray(body.history) ? body.history : [];
-        const previousAssistantMessage = [...conversationHistory].reverse().find(item =>
-          item &&
-          (item.role === "model" || item.role === "assistant") &&
-          typeof item.text === "string"
+        const locationRequestIndex = conversationHistory.reduce((found, item, index) => {
+          if (item && ["model", "assistant"].includes(item.role) &&
+              typeof item.text === "string" &&
+              /ubicaci[oó]n|direcci[oó]n|d[oó]nde\s+(?:se\s+)?encuentra/i.test(item.text)) {
+            return index;
+          }
+          return found;
+        }, -1);
+        const textLooksLikePlace = (value) => {
+          const normalized = String(value || "").normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+          if (!normalized || normalized.length < 4) return false;
+          // Una pregunta, saludo o consulta comercial no debe disparar la alerta.
+          if (/[?¿]/.test(normalized) ||
+              /^(hola|buenas|gracias|ok|okay|una consulta|tengo una duda)\b/.test(normalized) ||
+              /\b(cuanto|cu[aá]nto|que|qué|cual|cu[aá]l|como|c[oó]mo|tienen|tienes|hay|aceptan|ofrecen|precio|carta|menu|men[uú]|sabor|promo|promocion|promoci[oó]n)\b/.test(normalized)) {
+            return false;
+          }
+          // Acepta direcciones con números y nombres de urbanizaciones,
+          // asociaciones, barrios, avenidas, referencias y distritos.
+          return /\d/.test(normalized) ||
+            /\b(avenida|av\.?|calle|jir[oó]n|jr\.?|pasaje|urbanizaci[oó]n|urb\.?|asociaci[oó]n|asoc\.?|cooperativa|sector|etapa|manzana|mz\.?|lote|lt\.?|referencia|frente a|al costado de|san juan|sjm|vmt|villa mar[ií]a|villa el salvador|ves|chorrillos|surco|barranco|pachac[aú]mac|lurin|lur[ií]n|valle hermoso|las gardenias|las delicias|maria auxiliadora|m[aá]rquez|pamplona|ciudad de dios)\b/.test(normalized) ||
+            /^[a-záéíóúñ]+(?:\s+[a-záéíóúñ]+){1,5}$/i.test(String(value || "").trim());
+        };
+        const locationWasRequested = locationRequestIndex >= 0;
+        const messagesAfterRequest = locationWasRequested ? conversationHistory.slice(locationRequestIndex + 1) : [];
+        const locationAlreadyProvided = messagesAfterRequest.some(item =>
+          item && item.role === "user" && textLooksLikePlace(item.text)
         );
-        const locationWasRequested = Boolean(
-          previousAssistantMessage && /ubicaci[oó]n|direcci[oó]n|d[oó]nde\s+(?:se\s+)?encuentra/i.test(previousAssistantMessage.text)
-        );
-        const locationLooksProvided = /\d|\b(calle|avenida|av\.?|jir[oó]n|jr\.?|pasaje|urbanizaci[oó]n|san\s+juan|surco|villa|sjl|s\.m\.p\.|mi\s+ubicaci[oó]n)\b/i.test(message);
+        const locationLooksProvided = textLooksLikePlace(message);
         let notificationSent = null;
-        if (locationWasRequested && locationLooksProvided && business.notificationTopic) {
+        if (locationWasRequested && !locationAlreadyProvided && locationLooksProvided && business.notificationTopic) {
           notificationSent = await sendBusinessAttentionNotification(business.notificationTopic, business.name);
         }
 
