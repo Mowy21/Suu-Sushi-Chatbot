@@ -142,10 +142,9 @@ function buildSystemPrompt(business) {
   return CORE_PROMPT + "\\n\\nINFORMACIÓN DEL NEGOCIO\\n- Nombre: " + business.name + ".\\n- Tipo de negocio: " + business.type + ".\\n\\nINFORMACIÓN Y REGLAS ESPECÍFICAS:\\n" + business.knowledge + catalog + purchaseWorkflow + "\\n\\nResponde usando únicamente la información de este negocio. Si falta un dato, no lo inventes; indica que debe confirmarlo el equipo.";
 }
 
-async function sendDysonAttentionNotification(env) {
-  const topic = env.NTFY_TOPIC;
-  if (!topic) {
-    console.error("Falta configurar NTFY_TOPIC; no se envió la notificación.");
+async function sendBusinessAttentionNotification(topic) {
+  if (!topic || typeof topic !== "string") {
+    console.error("El negocio no tiene un tópico ntfy configurado.");
     return false;
   }
   try {
@@ -212,7 +211,7 @@ export default {
           const id = String(body.id || "").trim().toLowerCase();
           if (!validBusiness(body, id)) return json({ ok: false, error: "Completa ID, nombre, tipo e información. El ID debe usar letras minúsculas, números o guiones." }, 400);
           if (ids.includes(id)) return json({ ok: false, error: "Ya existe un negocio con ese ID." }, 409);
-          const business = { id, name: body.name.trim(), type: body.type.trim(), knowledge: body.knowledge, catalog: typeof body.catalog === "string" ? body.catalog : "", media: body.media && typeof body.media === "object" ? body.media : null };
+          const business = { id, name: body.name.trim(), type: body.type.trim(), knowledge: body.knowledge, catalog: typeof body.catalog === "string" ? body.catalog : "", media: body.media && typeof body.media === "object" ? body.media : null, notificationTopic: typeof body.notificationTopic === "string" ? body.notificationTopic.trim() : "" };
           await env.BUSINESSES_KV.put("business:" + id, JSON.stringify(business));
           await env.BUSINESSES_KV.put("businesses:index", JSON.stringify([...ids, id]));
           return json({ ok: true, business });
@@ -335,8 +334,8 @@ export default {
         );
         const locationLooksProvided = /\d|\b(calle|avenida|av\.?|jir[oó]n|jr\.?|pasaje|urbanizaci[oó]n|san\s+juan|surco|villa|sjl|s\.m\.p\.|mi\s+ubicaci[oó]n)\b/i.test(message);
         let notificationSent = null;
-        if (business.id === "dyson-store" && locationWasRequested && locationLooksProvided) {
-          notificationSent = await sendDysonAttentionNotification(env);
+        if (locationWasRequested && locationLooksProvided && business.notificationTopic) {
+          notificationSent = await sendBusinessAttentionNotification(business.notificationTopic);
         }
 
         return json({ ok: true, businessId: business.id, reply, media, notificationSent });
@@ -388,7 +387,7 @@ export default {
         <button id="newBusiness" type="button" style="background:#71877d">Crear negocio nuevo</button>
         <label for="businessId">ID (ej.: mi-negocio)</label><input id="businessId" placeholder="mi-negocio">
         <label for="businessName">Nombre</label><input id="businessName" placeholder="Nombre del negocio">
-        <label for="businessType">Tipo de negocio</label><input id="businessType" placeholder="Ej.: tienda de ropa">
+        <label for="businessType">Tipo de negocio</label><input id="businessType" placeholder="Ej.: tienda de ropa">\n        <label for="businessNotificationTopic">Tópico ntfy para notificaciones (opcional)</label><input id="businessNotificationTopic" placeholder="Ej.: nombre-unico-del-negocio">\n        <small>Usa un tópico distinto por negocio. Si lo dejas vacío, no se enviarán notificaciones.</small>
         <label for="businessKnowledge">Información y reglas del negocio</label><textarea id="businessKnowledge" rows="7" style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #b9d9cc;border-radius:9px;font:14px Arial"></textarea>
         <label for="businessCatalog">Catálogo de productos y precios (opcional)</label><textarea id="businessCatalog" rows="10" placeholder="Producto — Categoría — Precio&#10;Ej.: Olla arrocera — Hogar — S/79" style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #b9d9cc;border-radius:9px;font:14px Arial"></textarea>
         <small>Un producto por línea. Puedes pegar aquí el catálogo completo. Máximo 60 000 caracteres.</small>
@@ -479,7 +478,7 @@ export default {
       document.getElementById("businessId").value = b ? b.id : "";
       document.getElementById("businessId").disabled = Boolean(b);
       document.getElementById("businessName").value = b ? b.name : "";
-      document.getElementById("businessType").value = b ? b.type : "";
+      document.getElementById("businessType").value = b ? b.type : "";\n      document.getElementById("businessNotificationTopic").value = b && b.notificationTopic ? b.notificationTopic : (b && b.id === "dyson-store" ? "dyson-alert-7k9p2x-m4v8q6-t3n5" : "");
       document.getElementById("businessKnowledge").value = b ? b.knowledge : "";
       document.getElementById("businessCatalog").value = b && typeof b.catalog === "string" ? b.catalog : "";
       document.getElementById("businessMedia").value = b && b.media ? JSON.stringify(b.media, null, 2) : "";
@@ -514,7 +513,7 @@ export default {
       status.textContent = "Enviando información a Cloudflare KV...";
       try {
         const id = document.getElementById("businessId").value.trim().toLowerCase();
-        const body = { id, name: document.getElementById("businessName").value, type: document.getElementById("businessType").value, knowledge: document.getElementById("businessKnowledge").value, catalog: document.getElementById("businessCatalog").value, media: null };
+        const body = { id, name: document.getElementById("businessName").value, type: document.getElementById("businessType").value, notificationTopic: document.getElementById("businessNotificationTopic").value.trim(), knowledge: document.getElementById("businessKnowledge").value, catalog: document.getElementById("businessCatalog").value, media: null };
         const mediaText = document.getElementById("businessMedia").value.trim();
         if (mediaText) body.media = JSON.parse(mediaText);
         const path = editingId ? "/api/businesses/" + editingId : "/api/businesses";
