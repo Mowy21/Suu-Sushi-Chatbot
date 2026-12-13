@@ -552,7 +552,7 @@ export default {
           // Acepta direcciones con números y nombres de urbanizaciones,
           // asociaciones, barrios, avenidas, referencias y distritos.
           return /\d/.test(normalized) ||
-            /\b(avenida|av\.?|calle|jir[oó]n|jr\.?|pasaje|urbanizaci[oó]n|urb\.?|asociaci[oó]n|asoc\.?|cooperativa|sector|etapa|manzana|mz\.?|lote|lt\.?|referencia|frente a|al costado de|san juan|sjm|vmt|villa mar[ií]a|villa el salvador|ves|chorrillos|surco|barranco|pachac[aú]mac|lurin|lur[ií]n|valle hermoso|las gardenias|las delicias|maria auxiliadora|m[aá]rquez|pamplona|ciudad de dios)\b/.test(normalized) ||
+            /\b(avenida|av\.?|calle|jir[oó]n|jr\.?|pasaje|urbanizaci[oó]n|urb\.?|asociaci[oó]n|asoc\.?|cooperativa|sector|etapa|manzana|mz\.?|lote|lt\.?|referencia|frente a|al costado de|san juan|sjm|vmt|villa mar[ií]a|villa el salvador|ves|chorrillos|surco|barranco|pachac[aú]mac|lurin|lur[ií]n|valle hermoso|las gardenias|las delicias|maria auxiliadora|m[aá]rquez|pamplona|ciudad de dios)\b/.test(normalized);
         };
         const locationWasRequested = locationRequestIndex >= 0;
         const messagesAfterRequest = locationWasRequested ? conversationHistory.slice(locationRequestIndex + 1) : [];
