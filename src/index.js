@@ -203,29 +203,50 @@ async function sendBusinessAttentionNotification(topic, businessName) {
   if (!topic || typeof topic !== "string" || !topic.trim()) {
     return { ok: false, error: "No hay un tópico ntfy configurado para este negocio." };
   }
-  try {
-    const response = await fetch("https://ntfy.sh/" + encodeURIComponent(topic.trim()), {
-      method: "POST",
-      headers: {
-        "Content-Type": "text/plain; charset=utf-8",
-        "Title": businessName || "Atención",
-        "Priority": "high",
-        "Tags": "bell"
-      },
-      body: "Un cliente reportó el pago de su adelanto. Revisa la conversación de WhatsApp y valida el comprobante."
-    });
-    const responseText = await response.text();
-    if (!response.ok) {
+
+  const endpoint = "https://ntfy.sh/" + encodeURIComponent(topic.trim());
+  const headers = {
+    "Content-Type": "text/plain; charset=utf-8",
+    "Title": businessName || "Atención",
+    "Priority": "high",
+    "Tags": "bell"
+  };
+  const body = "Un cliente reportó el pago de su adelanto. Revisa la conversación de WhatsApp y valida el comprobante.";
+  const retryableStatuses = new Set([408, 425, 429, 500, 502, 503, 504, 522, 523, 524]);
+  let lastError = "No se pudo conectar con ntfy.";
+
+  // Reintenta solo ante errores temporales de red/servidor.
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers,
+        body,
+        signal: AbortSignal.timeout(10000)
+      });
+      const responseText = await response.text();
+
+      if (response.ok) return { ok: true };
+
       const detail = responseText.slice(0, 240) || ("HTTP " + response.status);
-      console.error("ntfy rechazó la notificación:", response.status, detail);
-      return { ok: false, error: "ntfy HTTP " + response.status + ": " + detail };
+      lastError = "ntfy HTTP " + response.status + ": " + detail;
+      console.error("ntfy respondió con error (intento " + attempt + "/3):", response.status, detail);
+
+      if (!retryableStatuses.has(response.status) || attempt === 3) {
+        return { ok: false, error: lastError };
+      }
+    } catch (error) {
+      const detail = error && error.message ? error.message : String(error);
+      lastError = "Error de conexión con ntfy: " + detail.slice(0, 200);
+      console.error("Fallo de conexión con ntfy (intento " + attempt + "/3):", detail);
+
+      if (attempt === 3) return { ok: false, error: lastError };
     }
-    return { ok: true };
-  } catch (error) {
-    const detail = error && error.message ? error.message : String(error);
-    console.error("No se pudo conectar con ntfy:", detail);
-    return { ok: false, error: "Error de conexión con ntfy: " + detail.slice(0, 200) };
+
+    await new Promise(resolve => setTimeout(resolve, attempt * 1000));
   }
+
+  return { ok: false, error: lastError };
 }
 
 // Extrae ubicaciones compartidas mediante WhatsApp Cloud API.
