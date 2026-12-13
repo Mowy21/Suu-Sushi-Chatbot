@@ -579,7 +579,8 @@ export default {
         const locationLooksProvided = textLooksLikePlace(message) ||
           (locationWasRequested && await classifyDeliveryLocationMessage(message, env.GEMINI_API_KEY));
         const isAdvisorRequest = /\b(hablar con (?:un|una) (?:asesor|persona|humano|vendedor)|quiero (?:hablar|comunicarme) con (?:un|una) (?:asesor|persona|humano|vendedor)|(?:necesito|quiero) (?:un|una) asesor|asesor(?:a)?(?:\s+(?:humano|personal))?|atenci[oó]n personalizada|representante|persona real|agente humano|me atiende alguien|puedo hablar con alguien|comunicarme con alguien)\b/i.test(message);
-        const isPaymentReported = /\b(ya (?:te )?pagu[eé]|acabo de pagar|realic[eé] el pago|pago realizado|te envi[eé] (?:el )?(?:voucher|v[oó]ucher|comprobante)|adjunto (?:el )?(?:voucher|comprobante)|aqu[ií] est[aá] (?:el )?(?:voucher|comprobante)|yape(?:e|[eé])?\s*[:\-]?\s*15|transferencia (?:realizada|hecha|enviada))\b/i.test(message);
+        const paymentText = message.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+        const isPaymentReported = /\b(ya\s+(?:te\s+)?(?:pague|realice|hice|deposite|transferi|envie|mande)(?:\s+(?:el\s+)?(?:adelanto|pago|abono|deposito|transferencia))?|acabo de (?:pagar|hacer el adelanto|realizar el pago)|(?:realice|hice|deposite|transferi) el (?:adelanto|pago|abono)|(?:adelanto|pago|abono) (?:realizado|hecho|enviado)|te envie (?:el )?(?:voucher|v[o]ucher|comprobante)|adjunto (?:el )?(?:voucher|comprobante)|aqui esta (?:el )?(?:voucher|comprobante)|yape\s*[:\-]?\s*15|transferencia (?:realizada|hecha|enviada))\b/.test(paymentText);
         const locationNotificationNeeded = locationWasRequested && !locationAlreadyProvided && locationLooksProvided;
         // Dyson avisa al personal cuando el cliente reporta el adelanto; Suu Sushi conserva su alerta por ubicación.
         // Dyson Store notifica únicamente cuando el cliente reporta que realizó el adelanto.
