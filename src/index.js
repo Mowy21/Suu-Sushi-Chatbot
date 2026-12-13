@@ -85,7 +85,7 @@ const BUSINESSES = {
 - Bebidas: Pepsi 1 L S/6; Inca 300 ml S/3.50. Salsas S/2. Pa' Mi No Más puede tener Coca-Cola 300 ml como alternativa.
 - Pedido mínimo: un producto principal (alitas, sanduiinch, mínimo 10 makis o una promo).
 - Pagos: Yape, transferencia BCP o efectivo. No confirmes pagos ni prometas contraentrega; el equipo debe confirmarlo.
-- No inventes precios, promociones, disponibilidad, tiempos ni costo de delivery. Si no tienes un dato, dilo y deriva al equipo.\n- Para pedidos: recopila producto, nombre, método de pago y ubicación, de forma ordenada y sin pedir todo de golpe.\n- Si preguntan por el costo de delivery o comparten ubicación, indica que el equipo confirmará el costo.\n- Antes de confirmar el pago, el equipo debe verificar el costo de delivery y el total final.`,
+- No inventes precios, promociones, disponibilidad, tiempos ni costo de delivery. Si no tienes un dato, dilo y deriva al equipo.\n- Para pedidos: recopila producto, nombre, método de pago y ubicación, de forma ordenada y sin pedir todo de golpe.\n- Para solicitar la ubicación, di: «¡Perfecto! Para continuar, envíame tu ubicación por WhatsApp. Así podremos verificar el costo del delivery según tu zona». No menciones que el equipo confirmará el costo en ese mensaje.\n- Antes de confirmar el pago, el equipo debe verificar el costo de delivery y el total final.`,
     media: {
       base: "https://raw.githubusercontent.com/Mowy21/Suu-Sushi/3770b44464d2c799c7070b94a568b49a0d2dc221/imagenes/",
       files: {
@@ -150,7 +150,7 @@ function buildSystemPrompt(business) {
 - Para combos de makis, conserva las variedades elegidas y pregunta solo por las que falten.
 - Recopila los datos en este orden, una pregunta por mensaje: producto y detalles; nombre; método de pago (Yape, transferencia BCP o efectivo); ubicación de entrega.
 - Si el cliente ya dio un dato, no lo vuelvas a pedir. Mantén el pedido y sus detalles en contexto.
-- Al recibir la ubicación, no calcules el delivery. Indica que el equipo confirmará el costo y continuará la coordinación. El sistema enviará una notificación interna al personal.
+- Cuando necesites la ubicación, solicita que la comparta directamente desde WhatsApp para verificar el costo del delivery según su zona. No digas «¿cuál es tu ubicación para el delivery en Lima Sur?» ni menciones que el equipo confirmará el costo. Al recibir una ubicación o dirección, no calcules el delivery; indica brevemente que recibiste la ubicación y que continuarán con la coordinación. El sistema enviará una notificación interna al personal.
 - No confirmes pedido, pago ni envío. La confirmación final corresponde al personal.` : "";
   return CORE_PROMPT + "\\n\\nINFORMACIÓN DEL NEGOCIO\\n- Nombre: " + business.name + ".\\n- Tipo de negocio: " + business.type + ".\\n\\nINFORMACIÓN Y REGLAS ESPECÍFICAS:\\n" + business.knowledge + catalog + purchaseWorkflow + "\\n\\nResponde usando únicamente la información de este negocio. Si falta un dato, no lo inventes; indica que debe confirmarlo el equipo.";
 }
