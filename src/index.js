@@ -591,7 +591,11 @@ export default {
         <button id="newBusiness" type="button" style="background:#71877d">Crear negocio nuevo</button>
         <label for="businessId">ID (ej.: mi-negocio)</label><input id="businessId" placeholder="mi-negocio">
         <label for="businessName">Nombre</label><input id="businessName" placeholder="Nombre del negocio">
-        <label for="businessType">Tipo de negocio</label><input id="businessType" placeholder="Ej.: tienda de ropa">\n        <label for="businessNotificationTopic">Tópico ntfy para notificaciones (opcional)</label><input id="businessNotificationTopic" placeholder="Ej.: nombre-unico-del-negocio">\n        <label for="businessPhoneNumberId">Identificador del número de WhatsApp en YCloud (cuando esté conectado)</label><input id="businessPhoneNumberId" placeholder="Se añadirá después de conectar YCloud">\n        <small>No introduzcas el número telefónico del cliente. Este campo identifica el número empresarial receptor.</small>\n        <small>Usa un tópico distinto por negocio. Si lo dejas vacío, no se enviarán notificaciones.</small>
+        <label for="businessType">Tipo de negocio</label><input id="businessType" placeholder="Ej.: tienda de ropa">
+<label for="businessNotificationTopic">Tópico ntfy para notificaciones (opcional)</label><input id="businessNotificationTopic" placeholder="Ej.: nombre-unico-del-negocio">
+<label for="businessPhoneNumberId">Identificador del número de WhatsApp en YCloud (cuando esté conectado)</label><input id="businessPhoneNumberId" placeholder="Se añadirá después de conectar YCloud">
+<small>No introduzcas el número telefónico del cliente. Este campo identifica el número empresarial receptor.</small>
+<small>Usa un tópico distinto por negocio. Si lo dejas vacío, no se enviarán notificaciones.</small>
         <label for="businessKnowledge">Información y reglas del negocio</label><textarea id="businessKnowledge" rows="7" style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #b9d9cc;border-radius:9px;font:14px Arial"></textarea>
         <label for="businessCatalog">Catálogo de productos y precios (opcional)</label><textarea id="businessCatalog" rows="10" placeholder="Producto — Categoría — Precio&#10;Ej.: Olla arrocera — Hogar — S/79" style="box-sizing:border-box;width:100%;padding:12px;border:1px solid #b9d9cc;border-radius:9px;font:14px Arial"></textarea>
         <small>Un producto por línea. Puedes pegar aquí el catálogo completo. Máximo 60 000 caracteres.</small>
