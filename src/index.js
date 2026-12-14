@@ -607,16 +607,32 @@ export default {
             if (routing.businessId === "dyson-store" && routing.referral && routing.customerPhone) {
               const customerKey = normalizeYCloudPhone(routing.customerPhone);
               if (customerKey) {
+                const previousAdContext = await env.BUSINESSES_KV.get("dyson:ad-context:" + customerKey, "json");
+                const previousReferral = previousAdContext?.referral || {};
+                const sameAd = Boolean(
+                  (routing.referral.source_id && previousReferral.source_id &&
+                    routing.referral.source_id === previousReferral.source_id) ||
+                  (!routing.referral.source_id && !previousReferral.source_id &&
+                    routing.referral.source_url && previousReferral.source_url &&
+                    routing.referral.source_url === previousReferral.source_url)
+                );
+                const currentMessage = String(routing.messageText || "").trim().slice(0, 1000);
+                // Para el mismo anuncio, conserva el primer mensaje asociado que llegó con la referencia.
+                // Si ese evento no traía texto, permite completar el contexto con uno posterior.
+                const entryMessage = sameAd
+                  ? (String(previousAdContext?.entryMessage || "").trim() || currentMessage)
+                  : currentMessage;
                 await env.BUSINESSES_KV.put(
                   "dyson:ad-context:" + customerKey,
                   JSON.stringify({
                     businessId: routing.businessId,
                     customerPhone: customerKey,
                     referral: routing.referral,
-                    // Conserva el texto prellenado del anuncio; suele identificar el producto
-                    // aunque los mensajes posteriores ya no repitan esa referencia.
-                    entryMessage: String(routing.messageText || "").slice(0, 1000),
-                    capturedAt: new Date().toISOString()
+                    entryMessage,
+                    capturedAt: sameAd && previousAdContext?.capturedAt
+                      ? previousAdContext.capturedAt
+                      : new Date().toISOString(),
+                    lastSeenAt: new Date().toISOString()
                   }),
                   { expirationTtl: 2592000 }
                 );
