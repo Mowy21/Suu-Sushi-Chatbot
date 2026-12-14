@@ -966,7 +966,9 @@ export default {
 
           // El traspaso ocurre únicamente después de que el cliente confirme el resumen.
           const summaryIntent = saved?.summaryAwaitingConfirmation === true
-            ? await classifyDysonSummaryResponse(message, saved, env.GEMINI_API_KEY)
+            ? (saved.confirmationNotificationSentAt
+              ? "CONFIRMADO"
+              : await classifyDysonSummaryResponse(message, saved, env.GEMINI_API_KEY))
             : "INCIERTO";
           if (saved?.summaryAwaitingConfirmation === true && summaryIntent === "CONFIRMADO") {
             const summary = String(saved.pendingSummary || "Resumen del pedido no disponible.");
