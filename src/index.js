@@ -1094,6 +1094,7 @@ export default {
                     sendResult.messageId || sendResult.status);
                 } else {
                   console.error("Dyson Store: no se pudo enviar la respuesta:", sendResult.error);
+                  return new Response("No se pudo enviar la respuesta.", { status: 503 });
                 }
               }
             }
