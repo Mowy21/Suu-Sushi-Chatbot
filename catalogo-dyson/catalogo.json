@@ -16,16 +16,16 @@
   },
   "products": {
     "peladorElectrico": {
-      "description": "Descripción pendiente de completar.",
-      "price": null
+      "description": "Pela frutas y verduras de forma rápida y sin esfuerzo. Su diseño eléctrico permite retirar la cáscara en segundos. Es recargable, práctico y fácil de usar, ideal para el día a día. Se ofrece la posibilidad de ver un vídeo demostrativo.",
+      "price": 39
     },
     "ahuyentadorMosquitos": {
-      "description": "Descripción pendiente de completar.",
-      "price": null
+      "description": "Ahuyentador de mosquitos 2 en 1 con luz LED de iluminación, luz ultravioleta para atraer mosquitos y rejilla eléctrica para eliminar insectos. Diseño compacto y práctico, ideal para dormitorios, salas, oficinas, patios y campamentos. Fácil de instalar en un portalámparas.",
+      "price": 49
     },
     "aireAcondicionado": {
-      "description": "Descripción pendiente de completar.",
-      "price": null
+      "description": "Aire acondicionado y calefactor 2 en 1 de 1800 W, ideal para disfrutar de doble confort en el hogar durante todo el año.",
+      "price": 139
     }
   }
 }
