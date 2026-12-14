@@ -608,324 +608,39 @@ async function verifyYCloudSignature(rawBody, signatureHeader, secret) {
   });
 }
 
-export default {
-  async fetch(request, env) {
-    const url = new URL(request.url);
 
-    if (request.method === "OPTIONS") {
-      return new Response(null, { headers: corsHeaders() });
-    }
+async function sendYCloudTextMessage(env, from, to, body, externalId) {
+  if (!env.YCLOUD_API_KEY) {
+    return { ok: false, error: "Falta configurar YCLOUD_API_KEY en Cloudflare." };
+  }
+  const response = await fetch("https://api.ycloud.com/v2/whatsapp/messages", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "accept": "application/json",
+      "X-API-Key": env.YCLOUD_API_KEY
+    },
+    body: JSON.stringify({
+      from,
+      to,
+      type: "text",
+      text: { body: String(body || "").slice(0, 4096) },
+      externalId: String(externalId || "").slice(0, 200)
+    })
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    return {
+      ok: false,
+      error: String(data.message || data.error?.message || "YCloud rechazó el mensaje (HTTP " + response.status + ").").slice(0, 500)
+    };
+  }
+  return { ok: true, messageId: data.id || null, status: data.status || "accepted" };
+}
 
-    // Receptor seguro de eventos YCloud. Guarda el evento antes de responder 2xx.
-    if (url.pathname === "/webhook/ycloud" && request.method === "GET") {
-      return new Response("YCloud webhook endpoint activo.", {
-        status: 200,
-        headers: { "content-type": "text/plain; charset=UTF-8" }
-      });
-    }
 
-    if (url.pathname === "/webhook/ycloud" && request.method === "POST") {
-      if (!env.YCLOUD_WEBHOOK_SECRET) {
-        console.error("Falta configurar YCLOUD_WEBHOOK_SECRET.");
-        return new Response("Webhook secret no configurado.", { status: 503 });
-      }
-      try {
-        const rawBody = new Uint8Array(await request.arrayBuffer());
-        if (rawBody.length === 0 || rawBody.length > 1024 * 1024) {
-          return new Response("Cuerpo vacío o demasiado grande.", { status: 413 });
-        }
-        const validSignature = await verifyYCloudSignature(rawBody, request.headers.get("YCloud-Signature"), env.YCLOUD_WEBHOOK_SECRET);
-        if (!validSignature) return new Response("Firma no válida.", { status: 401 });
-
-        let event;
-        try {
-          event = JSON.parse(new TextDecoder().decode(rawBody));
-        } catch {
-          return new Response("JSON no válido.", { status: 400 });
-        }
-        if (!event || typeof event.id !== "string" || typeof event.type !== "string") {
-          return new Response("Evento incompleto.", { status: 400 });
-        }
-        if (!env.BUSINESSES_KV) return new Response("Almacenamiento no disponible.", { status: 503 });
-
-        const eventKey = "ycloud:event:" + event.id;
-        const existing = await env.BUSINESSES_KV.get(eventKey);
-        if (!existing) {
-          const routing = event.type === "whatsapp.inbound_message.received"
-            ? await identifyYCloudBusiness(env, event)
-            : null;
-          await env.BUSINESSES_KV.put(eventKey, JSON.stringify({
-            id: event.id,
-            type: event.type,
-            receivedAt: new Date().toISOString(),
-            businessId: routing?.businessId || null,
-            businessName: routing?.businessName || null,
-            routingStatus: routing ? "matched" : (event.type === "whatsapp.inbound_message.received" ? "unmatched" : "not_applicable"),
-            inbound: routing,
-            payload: event
-          }), { expirationTtl: 604800 });
-          if (routing) {
-            // Conserva el último anuncio asociado al cliente para usarlo como contexto
-            // en las siguientes consultas de Gemini, aunque los mensajes posteriores
-            // ya no incluyan la referencia publicitaria.
-            if (routing.businessId === "dyson-store" && routing.referral && routing.customerPhone) {
-              const customerKey = normalizeYCloudPhone(routing.customerPhone);
-              if (customerKey) {
-                const previousAdContext = await env.BUSINESSES_KV.get("dyson:ad-context:" + customerKey, "json");
-                const previousReferral = previousAdContext?.referral || {};
-                const sameAd = Boolean(
-                  (routing.referral.source_id && previousReferral.source_id &&
-                    routing.referral.source_id === previousReferral.source_id) ||
-                  (!routing.referral.source_id && !previousReferral.source_id &&
-                    routing.referral.source_url && previousReferral.source_url &&
-                    routing.referral.source_url === previousReferral.source_url)
-                );
-                const currentMessage = String(routing.messageText || "").trim().slice(0, 1000);
-                // Para el mismo anuncio, conserva el primer mensaje asociado que llegó con la referencia.
-                // Si ese evento no traía texto, permite completar el contexto con uno posterior.
-                const entryMessage = sameAd
-                  ? (String(previousAdContext?.entryMessage || "").trim() || currentMessage)
-                  : currentMessage;
-                await env.BUSINESSES_KV.put(
-                  "dyson:ad-context:" + customerKey,
-                  JSON.stringify({
-                    businessId: routing.businessId,
-                    customerPhone: customerKey,
-                    referral: routing.referral,
-                    entryMessage,
-                    capturedAt: sameAd && previousAdContext?.capturedAt
-                      ? previousAdContext.capturedAt
-                      : new Date().toISOString(),
-                    lastSeenAt: new Date().toISOString()
-                  }),
-                  { expirationTtl: 2592000 }
-                );
-              }
-            }
-            // Respaldo de notificación en el webhook real: la memoria de producción
-            // usa el teléfono normalizado, igual que este evento entrante.
-            // Solo alerta cuando existe un resumen pendiente y el cliente lo confirma.
-            if (routing.businessId === "dyson-store" && routing.messageType === "text" && routing.customerPhone) {
-              const customerKey = normalizeYCloudPhone(routing.customerPhone);
-              if (customerKey) {
-                const conversationKey = "dyson:conversation:" + customerKey;
-                const conversationState = await env.BUSINESSES_KV.get(conversationKey, "json");
-                if (conversationState?.summaryAwaitingConfirmation === true &&
-                    !conversationState.confirmationNotificationSentAt &&
-                    conversationState.handoffRequired !== true) {
-                  const intent = await classifyDysonSummaryResponse(
-                    routing.messageText, conversationState, env.GEMINI_API_KEY
-                  );
-                  console.log("Intención de confirmación Dyson:", intent);
-                  if (intent === "CONFIRMADO") {
-                    const business = await env.BUSINESSES_KV.get("business:dyson-store", "json");
-                    const notificationResult = await sendBusinessAttentionNotification(
-                      business?.notificationTopic || "dyson-alert-7k9p2x-m4v8q6-t3n5",
-                      business?.name || "Dyson Store",
-                      String(conversationState.pendingSummary || "El cliente confirmó los datos de su pedido.")
-                    );
-                    await env.BUSINESSES_KV.put(conversationKey, JSON.stringify({
-                      ...conversationState,
-                      confirmationNotificationSentAt: notificationResult.ok ? new Date().toISOString() : null,
-                      confirmationNotificationError: notificationResult.error || null
-                    }), { expirationTtl: 2592000 });
-                    console.log("NTFY confirmación Dyson:", notificationResult.ok ? "enviada" : "falló",
-                      notificationResult.error || "");
-                  }
-                }
-              }
-            }
-            console.log("YCloud mensaje identificado:", routing.businessName,
-              "cliente:", routing.customerPhone, "tipo:", routing.messageType);
-          } else if (event.type === "whatsapp.inbound_message.received") {
-            console.warn("YCloud mensaje recibido sin negocio coincidente:", event.id);
-          }
-        }
-        console.log("YCloud webhook recibido:", event.type, "evento:", event.id);
-        return new Response(null, { status: 204 });
-      } catch (error) {
-        console.error("Error al recibir webhook YCloud:", error && error.message ? error.message : String(error));
-        return new Response("No se pudo guardar el evento.", { status: 503 });
-      }
-    }
-
-    // Verificación inicial del webhook de WhatsApp Cloud API.
-    // Meta envía estos parámetros mediante GET al registrar la dirección.
-    if (url.pathname === "/webhook/whatsapp" && request.method === "GET") {
-      const mode = url.searchParams.get("hub.mode");
-      const verifyToken = url.searchParams.get("hub.verify_token");
-      const challenge = url.searchParams.get("hub.challenge");
-
-      if (
-        mode === "subscribe" &&
-        env.WHATSAPP_VERIFY_TOKEN &&
-        verifyToken === env.WHATSAPP_VERIFY_TOKEN &&
-        challenge !== null
-      ) {
-        return new Response(challenge, {
-          status: 200,
-          headers: { "content-type": "text/plain; charset=UTF-8" }
-        });
-      }
-
-      return new Response("Verificación no autorizada.", { status: 403 });
-    }
-
-    if (url.pathname.startsWith("/api/")) {
-      if (!env.ADMIN_PASSWORD) return json({ ok: false, error: "Configura ADMIN_PASSWORD en Cloudflare." }, 503);
-      if (!authorized(request, env)) return json({ ok: false, error: "Acceso no autorizado." }, 401);
-      try {
-        const ids = await ensureSeeded(env);
-        if (url.pathname === "/api/businesses" && request.method === "GET") {
-          const businesses = [];
-          for (const id of ids) {
-            const item = await env.BUSINESSES_KV.get("business:" + id, "json");
-            if (item) businesses.push(item);
-          }
-          return json({ ok: true, businesses });
-        }
-
-        if (url.pathname === "/api/ycloud/events" && request.method === "GET") {
-          const listed = await env.BUSINESSES_KV.list({ prefix: "ycloud:event:", limit: 1000 });
-          const events = [];
-          for (const key of listed.keys || []) {
-            const stored = await env.BUSINESSES_KV.get(key.name, "json");
-            if (!stored) continue;
-            events.push({
-              id: stored.id,
-              type: stored.type,
-              receivedAt: stored.receivedAt,
-              businessId: stored.businessId,
-              businessName: stored.businessName,
-              routingStatus: stored.routingStatus,
-              inbound: stored.inbound ? {
-                customerPhone: stored.inbound.customerPhone,
-                customerName: stored.inbound.customerName,
-                businessPhone: stored.inbound.businessPhone,
-                messageType: stored.inbound.messageType,
-                messageText: stored.inbound.messageText,
-                referral: stored.inbound.referral || null
-              } : null
-            });
-          }
-          events.sort((a, b) => String(b.receivedAt).localeCompare(String(a.receivedAt)));
-          return json({ ok: true, events, count: events.length });
-        }
-
-        if (url.pathname === "/api/automation/diagnostics" && request.method === "GET") {
-          const globalEnabled = await getGlobalAutomationEnabled(env);
-          const businesses = [];
-          for (const id of ids) {
-            const business = await env.BUSINESSES_KV.get("business:" + id, "json");
-            if (!business) continue;
-            const businessEnabled = await getBusinessAutomationEnabled(env, business);
-            businesses.push({
-              id,
-              name: business.name,
-              enabled: businessEnabled,
-              wouldRespond: shouldAutomationRespond(globalEnabled, businessEnabled)
-            });
-          }
-          const scenarios = [
-            { global: true, business: true, expected: true },
-            { global: true, business: false, expected: false },
-            { global: false, business: true, expected: false },
-            { global: false, business: false, expected: false }
-          ].map((item) => ({
-            globalEnabled: item.global,
-            businessEnabled: item.business,
-            expected: item.expected,
-            actual: shouldAutomationRespond(item.global, item.business),
-            passed: shouldAutomationRespond(item.global, item.business) === item.expected
-          }));
-          return json({
-            ok: true,
-            current: { globalEnabled, businesses },
-            scenarios,
-            allPassed: scenarios.every(item => item.passed)
-          });
-        }
-
-        if (url.pathname === "/api/automation" && request.method === "GET") {
-          return json({ ok: true, enabled: await getGlobalAutomationEnabled(env) });
-        }
-        if (url.pathname === "/api/automation" && request.method === "PUT") {
-          const body = await request.json();
-          if (typeof body.enabled !== "boolean") return json({ ok: false, error: "El estado debe ser verdadero o falso." }, 400);
-          await env.BUSINESSES_KV.put("system:automation_enabled", String(body.enabled));
-          return json({ ok: true, enabled: body.enabled });
-        }
-        const automationMatch = url.pathname.match(/^\/api\/businesses\/([a-z0-9-]{2,40})\/automation$/);
-        if (automationMatch && request.method === "PUT") {
-          const id = automationMatch[1];
-          if (!ids.includes(id)) return json({ ok: false, error: "No se encontró ese negocio." }, 404);
-          const body = await request.json();
-          if (typeof body.enabled !== "boolean") return json({ ok: false, error: "El estado debe ser verdadero o falso." }, 400);
-          const business = await env.BUSINESSES_KV.get("business:" + id, "json");
-          if (!business) return json({ ok: false, error: "No se encontró ese negocio." }, 404);
-          business.automationEnabled = body.enabled;
-          await env.BUSINESSES_KV.put("business:" + id, JSON.stringify(business));
-          return json({ ok: true, id, enabled: body.enabled });
-        }
-        if (url.pathname === "/api/businesses" && request.method === "POST") {
-          const body = await request.json();
-          const id = String(body.id || "").trim().toLowerCase();
-          if (!validBusiness(body, id)) return json({ ok: false, error: "Completa ID, nombre, tipo e información. El ID debe usar letras minúsculas, números o guiones." }, 400);
-          if (ids.includes(id)) return json({ ok: false, error: "Ya existe un negocio con ese ID." }, 409);
-          const business = { id, name: body.name.trim(), type: body.type.trim(), knowledge: body.knowledge, catalog: typeof body.catalog === "string" ? body.catalog : "", media: body.media && typeof body.media === "object" ? body.media : null, notificationTopic: typeof body.notificationTopic === "string" ? body.notificationTopic.trim() : "", whatsappPhoneNumberId: typeof body.whatsappPhoneNumberId === "string" ? body.whatsappPhoneNumberId.trim() : "", automationEnabled: true };
-          await env.BUSINESSES_KV.put("business:" + id, JSON.stringify(business));
-          await env.BUSINESSES_KV.put("businesses:index", JSON.stringify([...ids, id]));
-          return json({ ok: true, business });
-        }
-        const match = url.pathname.match(/^\/api\/businesses\/([a-z0-9-]{2,40})$/);
-        if (match && request.method === "PUT") {
-          const id = match[1];
-          if (!ids.includes(id)) return json({ ok: false, error: "No se encontró ese negocio." }, 404);
-          const body = await request.json();
-          if (!validBusiness(body, id)) return json({ ok: false, error: "Nombre, tipo e información son obligatorios. Máximo 30 000 caracteres de información." }, 400);
-          const previousBusiness = await env.BUSINESSES_KV.get("business:" + id, "json");
-          const business = { id, name: body.name.trim(), type: body.type.trim(), knowledge: body.knowledge, catalog: typeof body.catalog === "string" ? body.catalog : "", media: body.media && typeof body.media === "object" ? body.media : null, notificationTopic: typeof body.notificationTopic === "string" ? body.notificationTopic.trim() : "", whatsappPhoneNumberId: typeof body.whatsappPhoneNumberId === "string" ? body.whatsappPhoneNumberId.trim() : "", automationEnabled: previousBusiness?.automationEnabled !== false };
-          await env.BUSINESSES_KV.put("business:" + id, JSON.stringify(business));
-          return json({ ok: true, business });
-        }
-        return json({ ok: false, error: "Ruta no encontrada." }, 404);
-      } catch (error) {
-        return json({ ok: false, error: error.message || "Error al acceder a la base de datos." }, 500);
-      }
-    }
-
-    if (url.pathname === "/businesses" && request.method === "GET") {
-      try {
-        const ids = await ensureSeeded(env);
-        const businesses = [];
-        for (const id of ids) {
-          const item = await env.BUSINESSES_KV.get("business:" + id, "json");
-          if (item) businesses.push({ id: item.id, name: item.name, type: item.type });
-        }
-        return json({ ok: true, businesses });
-      } catch (error) {
-        return json({ ok: false, error: error.message || "No se pudo cargar la lista." }, 503);
-      }
-    }
-
-    if (url.pathname === "/test" && request.method === "POST") {
-      try {
-        const body = await request.json();
-        const message = String(body.message || "").trim();
-        if (!message) return json({ ok: false, error: "Escribe un mensaje para probar." }, 400);
-        return json({
-          ok: true,
-          received: message,
-          reply: `¡Hola! Recibí tu mensaje: "${message}". La conexión de prueba funciona.`
-        });
-      } catch {
-        return json({ ok: false, error: "Envía un JSON válido." }, 400);
-      }
-    }
-
-    if (url.pathname === "/chat" && request.method === "POST") {
-      try {
-        const body = await request.json();
+async function processChatRequest(env, body) {
+  try {
         const message = String(body.message || "").trim();
         const business = await getBusiness(env, String(body.businessId || "suu-sushi"));
 
@@ -1207,9 +922,399 @@ export default {
           handoffRequired: false,
           handoffReason: null
         });
-      } catch {
-        return json({ ok: false, error: "No se pudo procesar el mensaje. Intenta nuevamente." }, 400);
+  } catch {
+    return json({ ok: false, error: "No se pudo procesar el mensaje. Intenta nuevamente." }, 400);
+  }
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+
+    if (request.method === "OPTIONS") {
+      return new Response(null, { headers: corsHeaders() });
+    }
+
+    // Receptor seguro de eventos YCloud. Guarda el evento antes de responder 2xx.
+    if (url.pathname === "/webhook/ycloud" && request.method === "GET") {
+      return new Response("YCloud webhook endpoint activo.", {
+        status: 200,
+        headers: { "content-type": "text/plain; charset=UTF-8" }
+      });
+    }
+
+    if (url.pathname === "/webhook/ycloud" && request.method === "POST") {
+      if (!env.YCLOUD_WEBHOOK_SECRET) {
+        console.error("Falta configurar YCLOUD_WEBHOOK_SECRET.");
+        return new Response("Webhook secret no configurado.", { status: 503 });
       }
+      try {
+        const rawBody = new Uint8Array(await request.arrayBuffer());
+        if (rawBody.length === 0 || rawBody.length > 1024 * 1024) {
+          return new Response("Cuerpo vacío o demasiado grande.", { status: 413 });
+        }
+        const validSignature = await verifyYCloudSignature(rawBody, request.headers.get("YCloud-Signature"), env.YCLOUD_WEBHOOK_SECRET);
+        if (!validSignature) return new Response("Firma no válida.", { status: 401 });
+
+        let event;
+        try {
+          event = JSON.parse(new TextDecoder().decode(rawBody));
+        } catch {
+          return new Response("JSON no válido.", { status: 400 });
+        }
+        if (!event || typeof event.id !== "string" || typeof event.type !== "string") {
+          return new Response("Evento incompleto.", { status: 400 });
+        }
+        if (!env.BUSINESSES_KV) return new Response("Almacenamiento no disponible.", { status: 503 });
+
+        const eventKey = "ycloud:event:" + event.id;
+        const existing = await env.BUSINESSES_KV.get(eventKey);
+        if (!existing) {
+          const routing = event.type === "whatsapp.inbound_message.received"
+            ? await identifyYCloudBusiness(env, event)
+            : null;
+          await env.BUSINESSES_KV.put(eventKey, JSON.stringify({
+            id: event.id,
+            type: event.type,
+            receivedAt: new Date().toISOString(),
+            businessId: routing?.businessId || null,
+            businessName: routing?.businessName || null,
+            routingStatus: routing ? "matched" : (event.type === "whatsapp.inbound_message.received" ? "unmatched" : "not_applicable"),
+            inbound: routing,
+            payload: event
+          }), { expirationTtl: 604800 });
+          if (routing) {
+            // Conserva el último anuncio asociado al cliente para usarlo como contexto
+            // en las siguientes consultas de Gemini, aunque los mensajes posteriores
+            // ya no incluyan la referencia publicitaria.
+            if (routing.businessId === "dyson-store" && routing.referral && routing.customerPhone) {
+              const customerKey = normalizeYCloudPhone(routing.customerPhone);
+              if (customerKey) {
+                const previousAdContext = await env.BUSINESSES_KV.get("dyson:ad-context:" + customerKey, "json");
+                const previousReferral = previousAdContext?.referral || {};
+                const sameAd = Boolean(
+                  (routing.referral.source_id && previousReferral.source_id &&
+                    routing.referral.source_id === previousReferral.source_id) ||
+                  (!routing.referral.source_id && !previousReferral.source_id &&
+                    routing.referral.source_url && previousReferral.source_url &&
+                    routing.referral.source_url === previousReferral.source_url)
+                );
+                const currentMessage = String(routing.messageText || "").trim().slice(0, 1000);
+                // Para el mismo anuncio, conserva el primer mensaje asociado que llegó con la referencia.
+                // Si ese evento no traía texto, permite completar el contexto con uno posterior.
+                const entryMessage = sameAd
+                  ? (String(previousAdContext?.entryMessage || "").trim() || currentMessage)
+                  : currentMessage;
+                await env.BUSINESSES_KV.put(
+                  "dyson:ad-context:" + customerKey,
+                  JSON.stringify({
+                    businessId: routing.businessId,
+                    customerPhone: customerKey,
+                    referral: routing.referral,
+                    entryMessage,
+                    capturedAt: sameAd && previousAdContext?.capturedAt
+                      ? previousAdContext.capturedAt
+                      : new Date().toISOString(),
+                    lastSeenAt: new Date().toISOString()
+                  }),
+                  { expirationTtl: 2592000 }
+                );
+              }
+            }
+            // Respaldo de notificación en el webhook real: la memoria de producción
+            // usa el teléfono normalizado, igual que este evento entrante.
+            // Solo alerta cuando existe un resumen pendiente y el cliente lo confirma.
+            if (routing.businessId === "dyson-store" && routing.messageType === "text" && routing.customerPhone) {
+              const customerKey = normalizeYCloudPhone(routing.customerPhone);
+              if (customerKey) {
+                const conversationKey = "dyson:conversation:" + customerKey;
+                const conversationState = await env.BUSINESSES_KV.get(conversationKey, "json");
+                if (conversationState?.summaryAwaitingConfirmation === true &&
+                    !conversationState.confirmationNotificationSentAt &&
+                    conversationState.handoffRequired !== true) {
+                  const intent = await classifyDysonSummaryResponse(
+                    routing.messageText, conversationState, env.GEMINI_API_KEY
+                  );
+                  console.log("Intención de confirmación Dyson:", intent);
+                  if (intent === "CONFIRMADO") {
+                    const business = await env.BUSINESSES_KV.get("business:dyson-store", "json");
+                    const notificationResult = await sendBusinessAttentionNotification(
+                      business?.notificationTopic || "dyson-alert-7k9p2x-m4v8q6-t3n5",
+                      business?.name || "Dyson Store",
+                      String(conversationState.pendingSummary || "El cliente confirmó los datos de su pedido.")
+                    );
+                    await env.BUSINESSES_KV.put(conversationKey, JSON.stringify({
+                      ...conversationState,
+                      confirmationNotificationSentAt: notificationResult.ok ? new Date().toISOString() : null,
+                      confirmationNotificationError: notificationResult.error || null
+                    }), { expirationTtl: 2592000 });
+                    console.log("NTFY confirmación Dyson:", notificationResult.ok ? "enviada" : "falló",
+                      notificationResult.error || "");
+                  }
+                }
+              }
+            }
+            // Respuesta real de Dyson Store: el webhook reutiliza el mismo motor
+            // de conversación, memoria y reglas del endpoint /chat.
+            if (routing.businessId === "dyson-store" &&
+                routing.messageType === "text" && routing.messageText) {
+              const chatResponse = await processChatRequest(env, {
+                businessId: "dyson-store",
+                customerPhone: routing.customerPhone,
+                message: routing.messageText,
+                testMode: false
+              });
+              const chatResult = await chatResponse.json().catch(() => ({}));
+              if (!chatResponse.ok || !chatResult.ok) {
+                console.error("Dyson Store: Gemini no pudo procesar el mensaje entrante:",
+                  chatResult.error || chatResponse.status);
+              } else if (chatResult.blocked) {
+                console.log("Dyson Store: respuesta automática omitida:", chatResult.reason || "blocked");
+              } else if (chatResult.reply) {
+                const sendResult = await sendYCloudTextMessage(
+                  env,
+                  routing.businessPhone,
+                  routing.customerPhone,
+                  chatResult.reply,
+                  "dyson-" + event.id
+                );
+                const savedEvent = await env.BUSINESSES_KV.get(eventKey, "json");
+                if (savedEvent) {
+                  await env.BUSINESSES_KV.put(eventKey, JSON.stringify({
+                    ...savedEvent,
+                    automationStatus: sendResult.ok ? "sent" : "send_failed",
+                    automationReply: chatResult.reply,
+                    ycloudMessageId: sendResult.messageId || null,
+                    automationError: sendResult.error || null,
+                    automationProcessedAt: new Date().toISOString()
+                  }), { expirationTtl: 604800 });
+                }
+                if (sendResult.ok) {
+                  console.log("Dyson Store: respuesta enviada por YCloud:",
+                    sendResult.messageId || sendResult.status);
+                } else {
+                  console.error("Dyson Store: no se pudo enviar la respuesta:", sendResult.error);
+                }
+              }
+            }
+            console.log("YCloud mensaje identificado:", routing.businessName,
+              "cliente:", routing.customerPhone, "tipo:", routing.messageType);
+          } else if (event.type === "whatsapp.inbound_message.received") {
+            console.warn("YCloud mensaje recibido sin negocio coincidente:", event.id);
+          }
+        } else {
+          // Si YCloud reintenta un evento cuyo envío falló, reenvía la respuesta ya
+          // generada sin volver a ejecutar Gemini ni duplicar el mensaje en la memoria.
+          const previousEvent = JSON.parse(existing);
+          if (previousEvent?.automationStatus === "send_failed" &&
+              previousEvent.automationReply && previousEvent.inbound?.businessId === "dyson-store") {
+            const retryResult = await sendYCloudTextMessage(
+              env,
+              previousEvent.inbound.businessPhone,
+              previousEvent.inbound.customerPhone,
+              previousEvent.automationReply,
+              "dyson-" + event.id
+            );
+            await env.BUSINESSES_KV.put(eventKey, JSON.stringify({
+              ...previousEvent,
+              automationStatus: retryResult.ok ? "sent" : "send_failed",
+              ycloudMessageId: retryResult.messageId || null,
+              automationError: retryResult.error || null,
+              automationRetriedAt: new Date().toISOString()
+            }), { expirationTtl: 604800 });
+            if (!retryResult.ok) {
+              console.error("Dyson Store: reintento de envío fallido:", retryResult.error);
+              return new Response("No se pudo enviar la respuesta.", { status: 503 });
+            }
+          }
+        }
+        console.log("YCloud webhook recibido:", event.type, "evento:", event.id);
+        return new Response(null, { status: 204 });
+      } catch (error) {
+        console.error("Error al recibir webhook YCloud:", error && error.message ? error.message : String(error));
+        return new Response("No se pudo guardar el evento.", { status: 503 });
+      }
+    }
+
+    // Verificación inicial del webhook de WhatsApp Cloud API.
+    // Meta envía estos parámetros mediante GET al registrar la dirección.
+    if (url.pathname === "/webhook/whatsapp" && request.method === "GET") {
+      const mode = url.searchParams.get("hub.mode");
+      const verifyToken = url.searchParams.get("hub.verify_token");
+      const challenge = url.searchParams.get("hub.challenge");
+
+      if (
+        mode === "subscribe" &&
+        env.WHATSAPP_VERIFY_TOKEN &&
+        verifyToken === env.WHATSAPP_VERIFY_TOKEN &&
+        challenge !== null
+      ) {
+        return new Response(challenge, {
+          status: 200,
+          headers: { "content-type": "text/plain; charset=UTF-8" }
+        });
+      }
+
+      return new Response("Verificación no autorizada.", { status: 403 });
+    }
+
+    if (url.pathname.startsWith("/api/")) {
+      if (!env.ADMIN_PASSWORD) return json({ ok: false, error: "Configura ADMIN_PASSWORD en Cloudflare." }, 503);
+      if (!authorized(request, env)) return json({ ok: false, error: "Acceso no autorizado." }, 401);
+      try {
+        const ids = await ensureSeeded(env);
+        if (url.pathname === "/api/businesses" && request.method === "GET") {
+          const businesses = [];
+          for (const id of ids) {
+            const item = await env.BUSINESSES_KV.get("business:" + id, "json");
+            if (item) businesses.push(item);
+          }
+          return json({ ok: true, businesses });
+        }
+
+        if (url.pathname === "/api/ycloud/events" && request.method === "GET") {
+          const listed = await env.BUSINESSES_KV.list({ prefix: "ycloud:event:", limit: 1000 });
+          const events = [];
+          for (const key of listed.keys || []) {
+            const stored = await env.BUSINESSES_KV.get(key.name, "json");
+            if (!stored) continue;
+            events.push({
+              id: stored.id,
+              type: stored.type,
+              receivedAt: stored.receivedAt,
+              businessId: stored.businessId,
+              businessName: stored.businessName,
+              routingStatus: stored.routingStatus,
+              inbound: stored.inbound ? {
+                customerPhone: stored.inbound.customerPhone,
+                customerName: stored.inbound.customerName,
+                businessPhone: stored.inbound.businessPhone,
+                messageType: stored.inbound.messageType,
+                messageText: stored.inbound.messageText,
+                referral: stored.inbound.referral || null
+              } : null
+            });
+          }
+          events.sort((a, b) => String(b.receivedAt).localeCompare(String(a.receivedAt)));
+          return json({ ok: true, events, count: events.length });
+        }
+
+        if (url.pathname === "/api/automation/diagnostics" && request.method === "GET") {
+          const globalEnabled = await getGlobalAutomationEnabled(env);
+          const businesses = [];
+          for (const id of ids) {
+            const business = await env.BUSINESSES_KV.get("business:" + id, "json");
+            if (!business) continue;
+            const businessEnabled = await getBusinessAutomationEnabled(env, business);
+            businesses.push({
+              id,
+              name: business.name,
+              enabled: businessEnabled,
+              wouldRespond: shouldAutomationRespond(globalEnabled, businessEnabled)
+            });
+          }
+          const scenarios = [
+            { global: true, business: true, expected: true },
+            { global: true, business: false, expected: false },
+            { global: false, business: true, expected: false },
+            { global: false, business: false, expected: false }
+          ].map((item) => ({
+            globalEnabled: item.global,
+            businessEnabled: item.business,
+            expected: item.expected,
+            actual: shouldAutomationRespond(item.global, item.business),
+            passed: shouldAutomationRespond(item.global, item.business) === item.expected
+          }));
+          return json({
+            ok: true,
+            current: { globalEnabled, businesses },
+            scenarios,
+            allPassed: scenarios.every(item => item.passed)
+          });
+        }
+
+        if (url.pathname === "/api/automation" && request.method === "GET") {
+          return json({ ok: true, enabled: await getGlobalAutomationEnabled(env) });
+        }
+        if (url.pathname === "/api/automation" && request.method === "PUT") {
+          const body = await request.json();
+          if (typeof body.enabled !== "boolean") return json({ ok: false, error: "El estado debe ser verdadero o falso." }, 400);
+          await env.BUSINESSES_KV.put("system:automation_enabled", String(body.enabled));
+          return json({ ok: true, enabled: body.enabled });
+        }
+        const automationMatch = url.pathname.match(/^\/api\/businesses\/([a-z0-9-]{2,40})\/automation$/);
+        if (automationMatch && request.method === "PUT") {
+          const id = automationMatch[1];
+          if (!ids.includes(id)) return json({ ok: false, error: "No se encontró ese negocio." }, 404);
+          const body = await request.json();
+          if (typeof body.enabled !== "boolean") return json({ ok: false, error: "El estado debe ser verdadero o falso." }, 400);
+          const business = await env.BUSINESSES_KV.get("business:" + id, "json");
+          if (!business) return json({ ok: false, error: "No se encontró ese negocio." }, 404);
+          business.automationEnabled = body.enabled;
+          await env.BUSINESSES_KV.put("business:" + id, JSON.stringify(business));
+          return json({ ok: true, id, enabled: body.enabled });
+        }
+        if (url.pathname === "/api/businesses" && request.method === "POST") {
+          const body = await request.json();
+          const id = String(body.id || "").trim().toLowerCase();
+          if (!validBusiness(body, id)) return json({ ok: false, error: "Completa ID, nombre, tipo e información. El ID debe usar letras minúsculas, números o guiones." }, 400);
+          if (ids.includes(id)) return json({ ok: false, error: "Ya existe un negocio con ese ID." }, 409);
+          const business = { id, name: body.name.trim(), type: body.type.trim(), knowledge: body.knowledge, catalog: typeof body.catalog === "string" ? body.catalog : "", media: body.media && typeof body.media === "object" ? body.media : null, notificationTopic: typeof body.notificationTopic === "string" ? body.notificationTopic.trim() : "", whatsappPhoneNumberId: typeof body.whatsappPhoneNumberId === "string" ? body.whatsappPhoneNumberId.trim() : "", automationEnabled: true };
+          await env.BUSINESSES_KV.put("business:" + id, JSON.stringify(business));
+          await env.BUSINESSES_KV.put("businesses:index", JSON.stringify([...ids, id]));
+          return json({ ok: true, business });
+        }
+        const match = url.pathname.match(/^\/api\/businesses\/([a-z0-9-]{2,40})$/);
+        if (match && request.method === "PUT") {
+          const id = match[1];
+          if (!ids.includes(id)) return json({ ok: false, error: "No se encontró ese negocio." }, 404);
+          const body = await request.json();
+          if (!validBusiness(body, id)) return json({ ok: false, error: "Nombre, tipo e información son obligatorios. Máximo 30 000 caracteres de información." }, 400);
+          const previousBusiness = await env.BUSINESSES_KV.get("business:" + id, "json");
+          const business = { id, name: body.name.trim(), type: body.type.trim(), knowledge: body.knowledge, catalog: typeof body.catalog === "string" ? body.catalog : "", media: body.media && typeof body.media === "object" ? body.media : null, notificationTopic: typeof body.notificationTopic === "string" ? body.notificationTopic.trim() : "", whatsappPhoneNumberId: typeof body.whatsappPhoneNumberId === "string" ? body.whatsappPhoneNumberId.trim() : "", automationEnabled: previousBusiness?.automationEnabled !== false };
+          await env.BUSINESSES_KV.put("business:" + id, JSON.stringify(business));
+          return json({ ok: true, business });
+        }
+        return json({ ok: false, error: "Ruta no encontrada." }, 404);
+      } catch (error) {
+        return json({ ok: false, error: error.message || "Error al acceder a la base de datos." }, 500);
+      }
+    }
+
+    if (url.pathname === "/businesses" && request.method === "GET") {
+      try {
+        const ids = await ensureSeeded(env);
+        const businesses = [];
+        for (const id of ids) {
+          const item = await env.BUSINESSES_KV.get("business:" + id, "json");
+          if (item) businesses.push({ id: item.id, name: item.name, type: item.type });
+        }
+        return json({ ok: true, businesses });
+      } catch (error) {
+        return json({ ok: false, error: error.message || "No se pudo cargar la lista." }, 503);
+      }
+    }
+
+    if (url.pathname === "/test" && request.method === "POST") {
+      try {
+        const body = await request.json();
+        const message = String(body.message || "").trim();
+        if (!message) return json({ ok: false, error: "Escribe un mensaje para probar." }, 400);
+        return json({
+          ok: true,
+          received: message,
+          reply: `¡Hola! Recibí tu mensaje: "${message}". La conexión de prueba funciona.`
+        });
+      } catch {
+        return json({ ok: false, error: "Envía un JSON válido." }, 400);
+      }
+    }
+
+    if (url.pathname === "/chat" && request.method === "POST") {
+      let body;
+      try { body = await request.json(); }
+      catch { return json({ ok: false, error: "Envía un JSON válido." }, 400); }
+      return await processChatRequest(env, body);
     }
 
     if (url.pathname !== "/") {
