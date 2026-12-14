@@ -553,6 +553,17 @@ async function identifyYCloudBusiness(env, event) {
   );
   if (!route) return null;
 
+  // Modo de pruebas Dyson: solo procesa mensajes del número autorizado en Cloudflare.
+  // Si la variable no está configurada, se bloquean todos los remitentes por seguridad.
+  if (route.businessId === "dyson-store") {
+    const allowedTestPhone = normalizeYCloudPhone(env.DYSON_TEST_ALLOWED_PHONE);
+    const senderPhone = normalizeYCloudPhone(inbound.from);
+    if (!allowedTestPhone || !senderPhone || senderPhone !== allowedTestPhone) {
+      console.log("Dyson Store: mensaje ignorado por lista blanca de pruebas.");
+      return null;
+    }
+  }
+
   const business = await env.BUSINESSES_KV.get("business:" + route.businessId, "json");
   if (!business) return null;
   if (business.whatsappPhoneNumberId &&
