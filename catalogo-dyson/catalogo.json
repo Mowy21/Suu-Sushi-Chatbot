@@ -1,0 +1,31 @@
+{
+  "base": "https://raw.githubusercontent.com/Mowy21/Suu-Sushi-Chatbot/main/catalogo-dyson/imagenes/",
+  "files": {
+    "producto1": [
+      "NOMBRE DEL PRODUCTO 1",
+      "producto1.jpeg"
+    ],
+    "producto2": [
+      "NOMBRE DEL PRODUCTO 2",
+      "producto2.jpeg"
+    ],
+    "producto3": [
+      "NOMBRE DEL PRODUCTO 3",
+      "producto3.jpeg"
+    ]
+  },
+  "products": {
+    "producto1": {
+      "description": "COMPLETAR DESCRIPCION",
+      "price": null
+    },
+    "producto2": {
+      "description": "COMPLETAR DESCRIPCION",
+      "price": null
+    },
+    "producto3": {
+      "description": "COMPLETAR DESCRIPCION",
+      "price": null
+    }
+  }
+}
