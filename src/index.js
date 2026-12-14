@@ -230,7 +230,7 @@ function isDysonSummaryConfirmation(message) {
     .replace(/[\u0300-\u036f]/g, "").toLowerCase()
     .replace(/[¡!¿?.,;:]/g, " ").replace(/\s+/g, " ").trim();
   if (/\b(no|pero|aunque|corrige|corregir|cambia|cambiar|esta mal|incorrecto|falta|error)\b/.test(normalized)) return false;
-  return /^(si|confirmo|confirmado|correcto|correcta|todo correcto|esta correcto|esta correcta|todos los datos estan correctos|asi es|de acuerdo|conforme|esta bien|todo esta bien|apruebo)(\s|$)/.test(normalized);
+  return /^(si|confirmo|confirmado|correcto|correcta|todo correcto|esta correcto|esta correcta|los datos son correctos|los datos estan correctos|todos los datos estan correctos|confirmo los datos|asi es|de acuerdo|conforme|esta bien|todo esta bien|esta todo correcto|todo esta correcto|apruebo)(\s|$)/.test(normalized);
 }
 
 function buildDysonOrderMemory(history) {
@@ -616,6 +616,34 @@ export default {
                 );
               }
             }
+            // Respaldo de notificación en el webhook real: la memoria de producción
+            // usa el teléfono normalizado, igual que este evento entrante.
+            // Solo alerta cuando existe un resumen pendiente y el cliente lo confirma.
+            if (routing.businessId === "dyson-store" && routing.messageType === "text" && routing.customerPhone) {
+              const customerKey = normalizeYCloudPhone(routing.customerPhone);
+              const confirmation = isDysonSummaryConfirmation(routing.messageText);
+              if (customerKey && confirmation) {
+                const conversationKey = "dyson:conversation:" + customerKey;
+                const conversationState = await env.BUSINESSES_KV.get(conversationKey, "json");
+                if (conversationState?.summaryAwaitingConfirmation === true &&
+                    !conversationState.confirmationNotificationSentAt &&
+                    conversationState.handoffRequired !== true) {
+                  const business = await env.BUSINESSES_KV.get("business:dyson-store", "json");
+                  const notificationResult = await sendBusinessAttentionNotification(
+                    business?.notificationTopic || "dyson-alert-7k9p2x-m4v8q6-t3n5",
+                    business?.name || "Dyson Store",
+                    String(conversationState.pendingSummary || "El cliente confirmó los datos de su pedido, pero el resumen guardado no está disponible.")
+                  );
+                  await env.BUSINESSES_KV.put(conversationKey, JSON.stringify({
+                    ...conversationState,
+                    confirmationNotificationSentAt: notificationResult.ok ? new Date().toISOString() : null,
+                    confirmationNotificationError: notificationResult.error || null
+                  }), { expirationTtl: 2592000 });
+                  console.log("NTFY confirmación Dyson:", notificationResult.ok ? "enviada" : "falló",
+                    notificationResult.error || "");
+                }
+              }
+            }
             console.log("YCloud mensaje identificado:", routing.businessName,
               "cliente:", routing.customerPhone, "tipo:", routing.messageType);
           } else if (event.type === "whatsapp.inbound_message.received") {
@@ -830,8 +858,10 @@ export default {
             }
           }
           const conversationId = String(body.conversationId || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 80);
-          if (!conversationId) return json({ ok: false, error: "Falta el identificador de conversación." }, 400);
-          memoryKey = "dyson:conversation:" + conversationId;
+          const productionCustomerKey = body.testMode === true ? "" : customerPhone;
+          const conversationKey = productionCustomerKey || conversationId;
+          if (!conversationKey) return json({ ok: false, error: "Falta el identificador de conversación o el teléfono del cliente." }, 400);
+          memoryKey = "dyson:conversation:" + conversationKey;
           const saved = await env.BUSINESSES_KV.get(memoryKey, "json");
           savedConversationState = saved || null;
           persistentHistory = sanitizeDysonHistory(saved?.history || []);
@@ -860,11 +890,14 @@ export default {
             const handoffReply = "¡Gracias por confirmar los datos! ✅\nVoy a derivar tu pedido al equipo de Dyson Store para que revise el adelanto y continúe con la coordinación. Te atenderán por este medio. 💜";
             const completedHistory = [...persistentHistory, { role: "model", text: handoffReply }].slice(-20);
             const memory = buildDysonOrderMemory(completedHistory);
-            const notificationResult = await sendBusinessAttentionNotification(
-              business.notificationTopic || "dyson-alert-7k9p2x-m4v8q6-t3n5",
-              business.name,
-              summary
-            );
+            const notificationAlreadySent = Boolean(saved.confirmationNotificationSentAt);
+            const notificationResult = notificationAlreadySent
+              ? { ok: true, skipped: true }
+              : await sendBusinessAttentionNotification(
+                  business.notificationTopic || "dyson-alert-7k9p2x-m4v8q6-t3n5",
+                  business.name,
+                  summary
+                );
             await env.BUSINESSES_KV.put(memoryKey, JSON.stringify({
               businessId: business.id,
               history: completedHistory,
@@ -873,7 +906,11 @@ export default {
               pendingSummary: summary,
               handoffRequired: true,
               handoffAt: new Date().toISOString(),
-              handoffReason: "resumen_confirmado"
+              handoffReason: "resumen_confirmado",
+              confirmationNotificationSentAt: notificationResult.ok
+                ? (saved.confirmationNotificationSentAt || new Date().toISOString())
+                : (saved.confirmationNotificationSentAt || null),
+              confirmationNotificationError: notificationResult.error || null
             }), { expirationTtl: 2592000 });
             return json({
               ok: true, businessId: business.id, reply: handoffReply, media: [],
