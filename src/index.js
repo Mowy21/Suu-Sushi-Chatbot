@@ -615,7 +615,7 @@ async function sendYCloudTextMessage(env, from, to, body, externalId) {
   }
   const fromE164 = "+" + normalizeYCloudPhone(from);
   const toE164 = "+" + normalizeYCloudPhone(to);
-  if (!/^\\+\\d{8,15}$/.test(fromE164) || !/^\\+\\d{8,15}$/.test(toE164)) {
+  if (!/^\+\d{8,15}$/.test(fromE164) || !/^\+\d{8,15}$/.test(toE164)) {
     return { ok: false, error: "El número de origen o destino no tiene un formato internacional válido." };
   }
   const response = await fetch("https://api.ycloud.com/v2/whatsapp/messages", {
