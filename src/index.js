@@ -1395,7 +1395,7 @@ button{border:1px solid #f4f6fa;background:#f4f6fa;color:#090c11;border-radius:1
         if (!response.ok || !data.ok) {
           history.pop();
           showConversation();
-          result.textContent += "\\n\\nError: " + (data.error || "No se recibió respuesta.");
+          result.textContent += "\\n\\nError: " + (data.error || "No se recibió respuesta.") + (data.detail ? "\\nDetalle técnico: " + data.detail : "");
           return;
         }
         if (data.blocked) {
