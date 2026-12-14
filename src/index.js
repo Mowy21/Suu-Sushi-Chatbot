@@ -988,7 +988,8 @@ export default {
           return json({ ok: false, error: "La imagen no es válida o supera el límite de tamaño." }, 400);
         }
         const visionReferenceParts = business.id === "dyson-store" && customerImage ? await loadDysonVisionReferenceParts() : [];
-        const authoritativeDysonCatalog = business.id === "dyson-store" ? await loadDysonCatalogPrompt() : "";\n        const geminiModel = "gemini-3.5-flash-lite";
+        const authoritativeDysonCatalog = business.id === "dyson-store" ? await loadDysonCatalogPrompt() : "";
+        const geminiModel = "gemini-3.5-flash-lite";
         const geminiResponse = await fetch(
           "https://generativelanguage.googleapis.com/v1beta/models/" + geminiModel + ":generateContent",
           {
