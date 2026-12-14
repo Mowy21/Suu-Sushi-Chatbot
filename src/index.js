@@ -250,6 +250,28 @@ function buildDysonOrderMemory(history) {
 }
 
 
+async function loadDysonCatalogPrompt() {
+  const fallback = [
+    "- Pelador eléctrico: S/39.00. Pela frutas y verduras; es recargable.",
+    "- Aire acondicionado y calefactor 2 en 1, 1800 W: S/139.00.",
+    "- Ahuyentador de mosquitos 2 en 1: S/49.00."
+  ].join("\n");
+  try {
+    const response = await fetch("https://raw.githubusercontent.com/Mowy21/Suu-Sushi-Chatbot/main/catalogo-dyson/catalogo.json", { cf: { cacheTtl: 300, cacheEverything: true } });
+    if (!response.ok) throw new Error("No se pudo consultar el catálogo oficial.");
+    const catalog = await response.json();
+    const lines = Object.entries(catalog.files || {}).map(([key, entry]) => {
+      const product = catalog.products?.[key];
+      if (!product || !Array.isArray(entry) || !entry[0]) return "";
+      return "- " + String(entry[0]) + ": S/" + Number(product.price).toFixed(2) + ". " + String(product.description || "");
+    }).filter(Boolean);
+    return lines.length ? lines.join("\n") : fallback;
+  } catch (error) {
+    console.error("No se pudo cargar el catálogo oficial de Dyson Store:", error);
+    return fallback;
+  }
+}
+
 async function loadDysonVisionReferenceParts() {
   const catalogUrl = "https://raw.githubusercontent.com/Mowy21/Suu-Sushi-Chatbot/main/catalogo-dyson/catalogo.json";
   const response = await fetch(catalogUrl, { cf: { cacheTtl: 300, cacheEverything: true } });
@@ -966,7 +988,7 @@ export default {
           return json({ ok: false, error: "La imagen no es válida o supera el límite de tamaño." }, 400);
         }
         const visionReferenceParts = business.id === "dyson-store" && customerImage ? await loadDysonVisionReferenceParts() : [];
-        const geminiModel = "gemini-3.5-flash-lite";
+        const authoritativeDysonCatalog = business.id === "dyson-store" ? await loadDysonCatalogPrompt() : "";\n        const geminiModel = "gemini-3.5-flash-lite";
         const geminiResponse = await fetch(
           "https://generativelanguage.googleapis.com/v1beta/models/" + geminiModel + ":generateContent",
           {
@@ -976,7 +998,7 @@ export default {
               "x-goog-api-key": env.GEMINI_API_KEY
             },
             body: JSON.stringify({
-              system_instruction: { parts: [{ text: buildSystemPrompt(business) + adReferralPrompt + (business.id === "dyson-store" && persistentMemory ? "\n\nESTADO ESTRUCTURADO DE LA VENTA:\n" + JSON.stringify({ stage: persistentMemory.stage, updatedAt: persistentMemory.updatedAt, policy: persistentMemory.policy }) : "") + (business.id === "dyson-store" && savedConversationState?.summaryAwaitingConfirmation ? "\n\nRESUMEN PENDIENTE DE CONFIRMACIÓN:\n" + String(savedConversationState.pendingSummary || "") + "\nEl cliente aún no ha confirmado. Atiende correcciones o dudas, actualiza el resumen y solicita confirmación. No transfieras todavía." : "") }] },
+              system_instruction: { parts: [{ text: buildSystemPrompt(business) + (business.id === "dyson-store" ? "\\n\\nCATÁLOGO OFICIAL Y PRIORITARIO DE DYSON STORE:\\n" + authoritativeDysonCatalog + "\\nREGLA OBLIGATORIA: si el cliente menciona uno de estos productos, usa exactamente su nombre y precio de esta lista. Este catálogo prevalece sobre cualquier precio o nombre contradictorio que aparezca en otra parte del contexto. Nunca inventes ni sustituyas el precio." : "") + adReferralPrompt + (business.id === "dyson-store" && persistentMemory ? "\n\nESTADO ESTRUCTURADO DE LA VENTA:\n" + JSON.stringify({ stage: persistentMemory.stage, updatedAt: persistentMemory.updatedAt, policy: persistentMemory.policy }) : "") + (business.id === "dyson-store" && savedConversationState?.summaryAwaitingConfirmation ? "\n\nRESUMEN PENDIENTE DE CONFIRMACIÓN:\n" + String(savedConversationState.pendingSummary || "") + "\nEl cliente aún no ha confirmado. Atiende correcciones o dudas, actualiza el resumen y solicita confirmación. No transfieras todavía." : "") }] },
               contents: [
                 ...(business.id === "dyson-store" ? persistentHistory : sanitizeDysonHistory(body.history || []).slice(-12))
                   .map(item => ({ role: item.role, parts: [{ text: item.text.slice(0, 2000) }] })),
