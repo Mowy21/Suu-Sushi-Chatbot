@@ -722,6 +722,78 @@ export default {
                       notificationResult.error || "");
                   }
                 }
+              }
+            }
+            console.log("YCloud mensaje identificado:", routing.businessName,
+              "cliente:", routing.customerPhone, "tipo:", routing.messageType);
+          } else if (event.type === "whatsapp.inbound_message.received") {
+            console.warn("YCloud mensaje recibido sin negocio coincidente:", event.id);
+          }
+        }
+        console.log("YCloud webhook recibido:", event.type, "evento:", event.id);
+        return new Response(null, { status: 204 });
+      } catch (error) {
+        console.error("Error al recibir webhook YCloud:", error && error.message ? error.message : String(error));
+        return new Response("No se pudo guardar el evento.", { status: 503 });
+      }
+    }
+
+    // Verificación inicial del webhook de WhatsApp Cloud API.
+    // Meta envía estos parámetros mediante GET al registrar la dirección.
+    if (url.pathname === "/webhook/whatsapp" && request.method === "GET") {
+      const mode = url.searchParams.get("hub.mode");
+      const verifyToken = url.searchParams.get("hub.verify_token");
+      const challenge = url.searchParams.get("hub.challenge");
+
+      if (
+        mode === "subscribe" &&
+        env.WHATSAPP_VERIFY_TOKEN &&
+        verifyToken === env.WHATSAPP_VERIFY_TOKEN &&
+        challenge !== null
+      ) {
+        return new Response(challenge, {
+          status: 200,
+          headers: { "content-type": "text/plain; charset=UTF-8" }
+        });
+      }
+
+      return new Response("Verificación no autorizada.", { status: 403 });
+    }
+
+    if (url.pathname.startsWith("/api/")) {
+      if (!env.ADMIN_PASSWORD) return json({ ok: false, error: "Configura ADMIN_PASSWORD en Cloudflare." }, 503);
+      if (!authorized(request, env)) return json({ ok: false, error: "Acceso no autorizado." }, 401);
+      try {
+        const ids = await ensureSeeded(env);
+        if (url.pathname === "/api/businesses" && request.method === "GET") {
+          const businesses = [];
+          for (const id of ids) {
+            const item = await env.BUSINESSES_KV.get("business:" + id, "json");
+            if (item) businesses.push(item);
+          }
+          return json({ ok: true, businesses });
+        }
+
+        if (url.pathname === "/api/ycloud/events" && request.method === "GET") {
+          const listed = await env.BUSINESSES_KV.list({ prefix: "ycloud:event:", limit: 1000 });
+          const events = [];
+          for (const key of listed.keys || []) {
+            const stored = await env.BUSINESSES_KV.get(key.name, "json");
+            if (!stored) continue;
+            events.push({
+              id: stored.id,
+              type: stored.type,
+              receivedAt: stored.receivedAt,
+              businessId: stored.businessId,
+              businessName: stored.businessName,
+              routingStatus: stored.routingStatus,
+              inbound: stored.inbound ? {
+                customerPhone: stored.inbound.customerPhone,
+                customerName: stored.inbound.customerName,
+                businessPhone: stored.inbound.businessPhone,
+                messageType: stored.inbound.messageType,
+                messageText: stored.inbound.messageText,
+                referral: stored.inbound.referral || null
               } : null
             });
           }
