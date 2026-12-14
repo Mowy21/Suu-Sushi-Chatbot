@@ -456,23 +456,26 @@ function extractYCloudReferral(event, inbound) {
 
 // Convierte los datos del anuncio en contexto explícito para Gemini.
 // La referencia puede identificar una campaña amplia, no necesariamente el producto exacto.
-function buildAdReferralPrompt(referral) {
-  if (!referral || typeof referral !== "object") return "";
+function buildAdReferralPrompt(referral, entryMessage = "") {
+  if ((!referral || typeof referral !== "object") && !entryMessage) return "";
   const fields = [
-    ["Título del anuncio", referral.headline],
-    ["Texto del anuncio", referral.body],
-    ["ID del anuncio", referral.source_id],
-    ["Enlace del anuncio", referral.source_url],
-    ["Tipo de medio", referral.media_type],
-    ["Texto de origen", referral.source_type]
+    ["Título del anuncio", referral?.headline],
+    ["Texto del anuncio", referral?.body],
+    ["ID del anuncio", referral?.source_id],
+    ["Enlace del anuncio", referral?.source_url],
+    ["Tipo de medio", referral?.media_type],
+    ["Texto de origen", referral?.source_type],
+    ["Mensaje inicial asociado al anuncio", entryMessage]
   ].filter(([, value]) => typeof value === "string" && value.trim());
   if (!fields.length) return "";
   return "\\n\\nCONTEXTO DEL ANUNCIO DE META (INFORMACIÓN DE REFERENCIA):\\n" +
     fields.map(([label, value]) => label + ": " + value.slice(0, 1500)).join("\\n") +
-    "\\nInstrucciones para usar este contexto:\\n" +
-    "- El cliente inició la conversación desde este anuncio. Tenlo en cuenta incluso si solo escribe «hola», «quiero esto» o «más información».\\n" +
-    "- Usa el título y el texto para entender qué campaña o categoría le interesó y responde de forma contextual, sin pedirle que repita el origen de su consulta.\\n" +
-    "- No afirmes que conoces el producto exacto si el anuncio muestra una campaña general o un catálogo amplio. En ese caso, explica brevemente qué anuncia y pregunta qué producto o categoría desea consultar.\\n" +
+    "\\nInstrucciones para interpretar el inicio de la conversación:\\n" +
+    "- El mensaje inicial asociado al anuncio puede ser un texto prellenado por Facebook o Instagram, por ejemplo «¡Hola! ¡Quiero mi pelador eléctrico!». Trátalo como una señal importante de qué producto llamó la atención del cliente, aunque después escriba solamente «más información», «hola» o «quiero esto».\\n" +
+    "- Si el mensaje inicial nombra claramente un producto que existe en el catálogo, continúa la atención sobre ese producto: confirma su nombre y precio y haz una pregunta breve para avanzar. No vuelvas a preguntar qué producto busca.\\n" +
+    "- Si el mensaje inicial solo expresa interés general («quiero esto», «más información») y el anuncio no identifica un producto concreto, pregunta qué producto o categoría le interesa.\\n" +
+    "- Distingue el texto prellenado del anuncio de las nuevas preguntas del cliente; conserva ambos como contexto de una misma conversación.\\n" +
+    "- No afirmes que conoces el producto exacto si el anuncio muestra una campaña general o un catálogo amplio.\\n" +
     "- No inventes productos, precios, características, promociones ni disponibilidad que no estén en el catálogo del negocio.";
 }
 
@@ -610,6 +613,9 @@ export default {
                     businessId: routing.businessId,
                     customerPhone: customerKey,
                     referral: routing.referral,
+                    // Conserva el texto prellenado del anuncio; suele identificar el producto
+                    // aunque los mensajes posteriores ya no repitan esa referencia.
+                    entryMessage: String(routing.messageText || "").slice(0, 1000),
                     capturedAt: new Date().toISOString()
                   }),
                   { expirationTtl: 2592000 }
@@ -854,7 +860,7 @@ export default {
           if (customerPhone) {
             const adContext = await env.BUSINESSES_KV.get("dyson:ad-context:" + customerPhone, "json");
             if (adContext?.businessId === "dyson-store") {
-              adReferralPrompt = buildAdReferralPrompt(adContext.referral);
+              adReferralPrompt = buildAdReferralPrompt(adContext.referral, adContext.entryMessage || "");
             }
           }
           const conversationId = String(body.conversationId || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 80);
