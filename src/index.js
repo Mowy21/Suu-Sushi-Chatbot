@@ -613,6 +613,11 @@ async function sendYCloudTextMessage(env, from, to, body, externalId) {
   if (!env.YCLOUD_API_KEY) {
     return { ok: false, error: "Falta configurar YCLOUD_API_KEY en Cloudflare." };
   }
+  const fromE164 = "+" + normalizeYCloudPhone(from);
+  const toE164 = "+" + normalizeYCloudPhone(to);
+  if (!/^\\+\\d{8,15}$/.test(fromE164) || !/^\\+\\d{8,15}$/.test(toE164)) {
+    return { ok: false, error: "El número de origen o destino no tiene un formato internacional válido." };
+  }
   const response = await fetch("https://api.ycloud.com/v2/whatsapp/messages", {
     method: "POST",
     headers: {
@@ -621,8 +626,8 @@ async function sendYCloudTextMessage(env, from, to, body, externalId) {
       "X-API-Key": env.YCLOUD_API_KEY
     },
     body: JSON.stringify({
-      from,
-      to,
+      from: fromE164,
+      to: toE164,
       type: "text",
       text: { body: String(body || "").slice(0, 4096) },
       externalId: String(externalId || "").slice(0, 200)
