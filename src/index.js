@@ -233,6 +233,37 @@ function isDysonSummaryConfirmation(message) {
   return /^(si|confirmo|confirmado|correcto|correcta|son correctos|son correctas|todo correcto|todos correctos|todas correctas|datos correctos|datos son correctos|todo esta correcto|todos estan correctos|todas estan correctas|esta correcto|esta correcta|los datos correctos|los datos son correctos|los datos estan correctos|todos los datos correctos|todos los datos estan correctos|confirmo los datos|asi es|de acuerdo|conforme|esta bien|todo esta bien|esta todo correcto|todo esta correcto|apruebo)(\s|$)/.test(normalized);
 }
 
+async function classifyDysonSummaryResponse(message, conversationState, apiKey) {
+  if (!apiKey || !conversationState?.summaryAwaitingConfirmation || !conversationState?.pendingSummary) return "INCIERTO";
+  const history = Array.isArray(conversationState.history) ? conversationState.history : [];
+  const lastAssistantMessage = [...history].reverse().find(item => item?.role === "model" && typeof item.text === "string");
+  const priorQuestion = String(lastAssistantMessage?.text || "");
+  const normalizedQuestion = priorQuestion.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  if (!/(datos|resumen).{0,120}(correct|confirm|esta bien|todo bien)|(correct|confirm).{0,120}(datos|resumen)/.test(normalizedQuestion)) return "INCIERTO";
+  try {
+    const recentHistory = history.slice(-8).map(item => ({
+      role: item.role === "model" ? "assistant" : "user",
+      text: String(item.text || "").slice(0, 1200)
+    }));
+    const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
+      body: JSON.stringify({
+        system_instruction: { parts: [{ text: "Clasifica si el cliente acepta el RESUMEN DE SU PEDIDO que el asistente acaba de mostrar y luego preguntó si los datos son correctos. Usa el historial y el contexto. Responde solo JSON válido: {\"intent\":\"CONFIRMADO\"}, {\"intent\":\"CORREGIR\"} o {\"intent\":\"INCIERTO\"}. CONFIRMADO: aceptación clara del resumen, incluso respuestas breves como sí, si, así, así es, correcto, está bien, todo bien, dale o de acuerdo, cuando responden a esa pregunta. CORREGIR: indica que algún dato está mal, quiere cambiarlo, rechaza o señala un error. INCIERTO: no responde claramente a la pregunta de confirmación, hace otra consulta, saluda, responde a otra pregunta o no hay contexto suficiente. Un sí aislado NO confirma si el último mensaje del asistente no pidió confirmar el resumen. Si incluye corrección o negación, nunca es CONFIRMADO. No supongas intención." }] },
+        contents: [{ role: "user", parts: [{ text: "RESUMEN PENDIENTE:\n" + String(conversationState.pendingSummary).slice(0, 3000) + "\n\nHISTORIAL RECIENTE:\n" + recentHistory.map(item => item.role + ": " + item.text).join("\n") + "\n\nRESPUESTA ACTUAL DEL CLIENTE:\n" + String(message).slice(0, 1000) }] }],
+        generationConfig: { temperature: 0, maxOutputTokens: 80, responseMimeType: "application/json" }
+      })
+    });
+    if (!response.ok) return "INCIERTO";
+    const data = await response.json();
+    const raw = (data.candidates?.[0]?.content?.parts || []).map(part => part.text || "").join("").trim();
+    const parsed = JSON.parse(raw.replace(/^\x60{3}(?:json)?\s*/i, "").replace(/\s*\x60{3}$/, ""));
+    return ["CONFIRMADO", "CORREGIR", "INCIERTO"].includes(parsed.intent) ? parsed.intent : "INCIERTO";
+  } catch (error) {
+    console.error("No se pudo clasificar la confirmación del resumen Dyson:", error);
+    return "INCIERTO";
+  }
+}
 function buildDysonOrderMemory(history) {
   const transcript = history.map(item => item.role + ": " + item.text).join("\n").slice(-9000);
   const normalized = transcript.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -665,99 +696,32 @@ export default {
             // Solo alerta cuando existe un resumen pendiente y el cliente lo confirma.
             if (routing.businessId === "dyson-store" && routing.messageType === "text" && routing.customerPhone) {
               const customerKey = normalizeYCloudPhone(routing.customerPhone);
-              const confirmation = isDysonSummaryConfirmation(routing.messageText);
-              if (customerKey && confirmation) {
+              if (customerKey) {
                 const conversationKey = "dyson:conversation:" + customerKey;
                 const conversationState = await env.BUSINESSES_KV.get(conversationKey, "json");
                 if (conversationState?.summaryAwaitingConfirmation === true &&
                     !conversationState.confirmationNotificationSentAt &&
                     conversationState.handoffRequired !== true) {
-                  const business = await env.BUSINESSES_KV.get("business:dyson-store", "json");
-                  const notificationResult = await sendBusinessAttentionNotification(
-                    business?.notificationTopic || "dyson-alert-7k9p2x-m4v8q6-t3n5",
-                    business?.name || "Dyson Store",
-                    String(conversationState.pendingSummary || "El cliente confirmó los datos de su pedido, pero el resumen guardado no está disponible.")
+                  const intent = await classifyDysonSummaryResponse(
+                    routing.messageText, conversationState, env.GEMINI_API_KEY
                   );
-                  await env.BUSINESSES_KV.put(conversationKey, JSON.stringify({
-                    ...conversationState,
-                    confirmationNotificationSentAt: notificationResult.ok ? new Date().toISOString() : null,
-                    confirmationNotificationError: notificationResult.error || null
-                  }), { expirationTtl: 2592000 });
-                  console.log("NTFY confirmación Dyson:", notificationResult.ok ? "enviada" : "falló",
-                    notificationResult.error || "");
+                  console.log("Intención de confirmación Dyson:", intent);
+                  if (intent === "CONFIRMADO") {
+                    const business = await env.BUSINESSES_KV.get("business:dyson-store", "json");
+                    const notificationResult = await sendBusinessAttentionNotification(
+                      business?.notificationTopic || "dyson-alert-7k9p2x-m4v8q6-t3n5",
+                      business?.name || "Dyson Store",
+                      String(conversationState.pendingSummary || "El cliente confirmó los datos de su pedido.")
+                    );
+                    await env.BUSINESSES_KV.put(conversationKey, JSON.stringify({
+                      ...conversationState,
+                      confirmationNotificationSentAt: notificationResult.ok ? new Date().toISOString() : null,
+                      confirmationNotificationError: notificationResult.error || null
+                    }), { expirationTtl: 2592000 });
+                    console.log("NTFY confirmación Dyson:", notificationResult.ok ? "enviada" : "falló",
+                      notificationResult.error || "");
+                  }
                 }
-              }
-            }
-            console.log("YCloud mensaje identificado:", routing.businessName,
-              "cliente:", routing.customerPhone, "tipo:", routing.messageType);
-          } else if (event.type === "whatsapp.inbound_message.received") {
-            console.warn("YCloud mensaje recibido sin negocio coincidente:", event.id);
-          }
-        }
-        console.log("YCloud webhook recibido:", event.type, "evento:", event.id);
-        return new Response(null, { status: 204 });
-      } catch (error) {
-        console.error("Error al recibir webhook YCloud:", error && error.message ? error.message : String(error));
-        return new Response("No se pudo guardar el evento.", { status: 503 });
-      }
-    }
-
-    // Verificación inicial del webhook de WhatsApp Cloud API.
-    // Meta envía estos parámetros mediante GET al registrar la dirección.
-    if (url.pathname === "/webhook/whatsapp" && request.method === "GET") {
-      const mode = url.searchParams.get("hub.mode");
-      const verifyToken = url.searchParams.get("hub.verify_token");
-      const challenge = url.searchParams.get("hub.challenge");
-
-      if (
-        mode === "subscribe" &&
-        env.WHATSAPP_VERIFY_TOKEN &&
-        verifyToken === env.WHATSAPP_VERIFY_TOKEN &&
-        challenge !== null
-      ) {
-        return new Response(challenge, {
-          status: 200,
-          headers: { "content-type": "text/plain; charset=UTF-8" }
-        });
-      }
-
-      return new Response("Verificación no autorizada.", { status: 403 });
-    }
-
-    if (url.pathname.startsWith("/api/")) {
-      if (!env.ADMIN_PASSWORD) return json({ ok: false, error: "Configura ADMIN_PASSWORD en Cloudflare." }, 503);
-      if (!authorized(request, env)) return json({ ok: false, error: "Acceso no autorizado." }, 401);
-      try {
-        const ids = await ensureSeeded(env);
-        if (url.pathname === "/api/businesses" && request.method === "GET") {
-          const businesses = [];
-          for (const id of ids) {
-            const item = await env.BUSINESSES_KV.get("business:" + id, "json");
-            if (item) businesses.push(item);
-          }
-          return json({ ok: true, businesses });
-        }
-
-        if (url.pathname === "/api/ycloud/events" && request.method === "GET") {
-          const listed = await env.BUSINESSES_KV.list({ prefix: "ycloud:event:", limit: 1000 });
-          const events = [];
-          for (const key of listed.keys || []) {
-            const stored = await env.BUSINESSES_KV.get(key.name, "json");
-            if (!stored) continue;
-            events.push({
-              id: stored.id,
-              type: stored.type,
-              receivedAt: stored.receivedAt,
-              businessId: stored.businessId,
-              businessName: stored.businessName,
-              routingStatus: stored.routingStatus,
-              inbound: stored.inbound ? {
-                customerPhone: stored.inbound.customerPhone,
-                customerName: stored.inbound.customerName,
-                businessPhone: stored.inbound.businessPhone,
-                messageType: stored.inbound.messageType,
-                messageText: stored.inbound.messageText,
-                referral: stored.inbound.referral || null
               } : null
             });
           }
@@ -929,7 +893,10 @@ export default {
           persistentHistory = persistentHistory.slice(-20);
 
           // El traspaso ocurre únicamente después de que el cliente confirme el resumen.
-          if (saved?.summaryAwaitingConfirmation === true && isDysonSummaryConfirmation(message)) {
+          const summaryIntent = saved?.summaryAwaitingConfirmation === true
+            ? await classifyDysonSummaryResponse(message, saved, env.GEMINI_API_KEY)
+            : "INCIERTO";
+          if (saved?.summaryAwaitingConfirmation === true && summaryIntent === "CONFIRMADO") {
             const summary = String(saved.pendingSummary || "Resumen del pedido no disponible.");
             const handoffReply = "¡Gracias por confirmar los datos! ✅\nVoy a derivar tu pedido al equipo de Dyson Store para que revise el adelanto y continúe con la coordinación. Te atenderán por este medio. 💜";
             const completedHistory = [...persistentHistory, { role: "model", text: handoffReply }].slice(-20);
