@@ -230,7 +230,7 @@ function isDysonSummaryConfirmation(message) {
     .replace(/[\u0300-\u036f]/g, "").toLowerCase()
     .replace(/[¡!¿?.,;:]/g, " ").replace(/\s+/g, " ").trim();
   if (/\b(no|pero|aunque|corrige|corregir|cambia|cambiar|esta mal|incorrecto|falta|error)\b/.test(normalized)) return false;
-  return /^(si|confirmo|confirmado|correcto|correcta|todo correcto|esta correcto|esta correcta|los datos son correctos|los datos estan correctos|todos los datos estan correctos|confirmo los datos|asi es|de acuerdo|conforme|esta bien|todo esta bien|esta todo correcto|todo esta correcto|apruebo)(\s|$)/.test(normalized);
+  return /^(si|confirmo|confirmado|correcto|correcta|datos correctos|datos son correctos|todo correcto|esta correcto|esta correcta|los datos correctos|los datos son correctos|los datos estan correctos|todos los datos correctos|todos los datos estan correctos|confirmo los datos|asi es|de acuerdo|conforme|esta bien|todo esta bien|esta todo correcto|todo esta correcto|apruebo)(\\s|$)/.test(normalized);
 }
 
 function buildDysonOrderMemory(history) {
