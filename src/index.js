@@ -1020,7 +1020,18 @@ export default {
 
         const globalEnabled = await getGlobalAutomationEnabled(env);
         const businessEnabled = await getBusinessAutomationEnabled(env, business);
-        if (!shouldAutomationRespond(globalEnabled, businessEnabled) && body.testMode !== true) {
+        // Excepción limitada de pruebas: permite que Dyson Store responda únicamente
+        // al número autorizado, incluso con el control global pausado. El negocio
+        // debe seguir habilitado y el webhook aplica la misma lista blanca.
+        const allowedDysonTestPhone = normalizeYCloudPhone(env.DYSON_TEST_ALLOWED_PHONE);
+        const requestCustomerPhone = normalizeYCloudPhone(body.customerPhone);
+        const isAuthorizedDysonTest =
+          business.id === "dyson-store" &&
+          Boolean(allowedDysonTestPhone) &&
+          requestCustomerPhone === allowedDysonTestPhone;
+        const automationBlocked =
+          !businessEnabled || (!globalEnabled && !isAuthorizedDysonTest);
+        if (automationBlocked && body.testMode !== true) {
           return json({
             ok: true,
             blocked: true,
