@@ -1,30 +1,30 @@
 {
   "base": "https://raw.githubusercontent.com/Mowy21/Suu-Sushi-Chatbot/main/catalogo-dyson/imagenes/",
   "files": {
-    "producto1": [
-      "NOMBRE DEL PRODUCTO 1",
-      "producto1.jpeg"
+    "peladorElectrico": [
+      "Pelador Eléctrico",
+      "Pelador Electrico.jpeg"
     ],
-    "producto2": [
-      "NOMBRE DEL PRODUCTO 2",
-      "producto2.jpeg"
+    "ahuyentadorMosquitos": [
+      "Ahuyentador de Mosquitos",
+      "Ahuyentador de Mosquitos.jpeg"
     ],
-    "producto3": [
-      "NOMBRE DEL PRODUCTO 3",
-      "producto3.jpeg"
+    "aireAcondicionado": [
+      "Aire acondicionado",
+      "Aire acondicionado.jpeg"
     ]
   },
   "products": {
-    "producto1": {
-      "description": "COMPLETAR DESCRIPCION",
+    "peladorElectrico": {
+      "description": "Descripción pendiente de completar.",
       "price": null
     },
-    "producto2": {
-      "description": "COMPLETAR DESCRIPCION",
+    "ahuyentadorMosquitos": {
+      "description": "Descripción pendiente de completar.",
       "price": null
     },
-    "producto3": {
-      "description": "COMPLETAR DESCRIPCION",
+    "aireAcondicionado": {
+      "description": "Descripción pendiente de completar.",
       "price": null
     }
   }
