@@ -249,6 +249,31 @@ function buildDysonOrderMemory(history) {
   };
 }
 
+
+async function loadDysonVisionReferenceParts() {
+  const catalogUrl = "https://raw.githubusercontent.com/Mowy21/Suu-Sushi-Chatbot/main/catalogo-dyson/catalogo.json";
+  const response = await fetch(catalogUrl, { cf: { cacheTtl: 300, cacheEverything: true } });
+  if (!response.ok) throw new Error("No se pudo cargar el catálogo visual de Dyson Store.");
+  const catalog = await response.json();
+  const parts = [];
+  for (const [key, entry] of Object.entries(catalog.files || {})) {
+    const product = catalog.products?.[key];
+    if (!product || !Array.isArray(entry) || !entry[1]) continue;
+    const imageUrl = new URL(encodeURIComponent(entry[1]), catalog.base).toString();
+    const imageResponse = await fetch(imageUrl, { cf: { cacheTtl: 3600, cacheEverything: true } });
+    if (!imageResponse.ok) continue;
+    const mimeType = imageResponse.headers.get("content-type") || "image/jpeg";
+    if (!mimeType.startsWith("image/")) continue;
+    const bytes = new Uint8Array(await imageResponse.arrayBuffer());
+    if (bytes.length > 5 * 1024 * 1024) continue;
+    let binary = "";
+    for (let offset = 0; offset < bytes.length; offset += 0x8000) binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+    parts.push({ text: "REFERENCIA DEL CATÁLOGO: " + String(entry[0]) + ". Precio: S/" + Number(product.price).toFixed(2) + ". Descripción: " + String(product.description || "") });
+    parts.push({ inline_data: { mime_type: mimeType, data: btoa(binary) } });
+  }
+  return parts;
+}
+
 async function classifyDeliveryLocationMessage(message, apiKey) {
   if (!apiKey || !message) return false;
   try {
@@ -877,8 +902,14 @@ export default {
           return json({ ok: false, error: "Falta configurar la clave GEMINI_API_KEY en Cloudflare." }, 503);
         }
 
+        const customerImage = body.image && typeof body.image.data === "string" ? body.image : null;
+        if (customerImage && (!/^image\/(jpeg|png|webp|heic|heif)$/.test(customerImage.mimeType || "") || customerImage.data.length > 8 * 1024 * 1024)) {
+          return json({ ok: false, error: "La imagen no es válida o supera el límite de tamaño." }, 400);
+        }
+        const visionReferenceParts = business.id === "dyson-store" && customerImage ? await loadDysonVisionReferenceParts() : [];
+        const geminiModel = customerImage ? "gemini-2.5-flash" : "gemini-3.5-flash-lite";
         const geminiResponse = await fetch(
-          "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+          "https://generativelanguage.googleapis.com/v1beta/models/" + geminiModel + ":generateContent",
           {
             method: "POST",
             headers: {
@@ -891,7 +922,15 @@ export default {
                 ...(business.id === "dyson-store" ? persistentHistory : sanitizeDysonHistory(body.history || []).slice(-12))
                   .map(item => ({ role: item.role, parts: [{ text: item.text.slice(0, 2000) }] })),
                 ...(business.id === "dyson-store" ? [] : [{ role: "user", parts: [{ text: message }] }])
-              ],
+              ].map((item, index, all) => {
+                if (!customerImage || item.role !== "user" || index !== all.length - 1) return item;
+                return { ...item, parts: [
+                  ...item.parts,
+                  ...visionReferenceParts,
+                  { text: "FOTOGRAFÍA DEL CLIENTE: identifica si coincide con alguna referencia del catálogo. Compara detalles visuales. Si no coincide claramente, no adivines. Usa únicamente el nombre, precio y descripción incluidos en el catálogo." },
+                  { inline_data: { mime_type: customerImage.mimeType, data: customerImage.data } }
+                ] };
+              }),
               generationConfig: { temperature: 0.4, maxOutputTokens: 350 }
             })
           }
@@ -1062,12 +1101,14 @@ button{border:1px solid #f4f6fa;background:#f4f6fa;color:#090c11;border-radius:1
 <div class="form-grid"><div><label for="businessId">ID del negocio</label><input id="businessId" placeholder="mi-negocio"></div><div><label for="businessName">Nombre</label><input id="businessName" placeholder="Nombre del negocio"></div><div><label for="businessType">Tipo de negocio</label><input id="businessType" placeholder="Ej.: tienda de tecnología"></div><div><label for="businessNotificationTopic">Tópico ntfy (opcional)</label><input id="businessNotificationTopic" placeholder="nombre-unico-del-negocio"></div>
 <div class="full"><label for="businessPhoneNumberId">Phone Number ID de YCloud</label><input id="businessPhoneNumberId" placeholder="Se añadirá después de conectar YCloud"><small>Identificador del número empresarial, no el número del cliente.</small></div><div class="full"><label for="businessKnowledge">Información y reglas del negocio</label><textarea id="businessKnowledge" rows="7"></textarea></div><div class="full"><label for="businessCatalog">Catálogo de productos y precios (opcional)</label><textarea id="businessCatalog" rows="8" placeholder="Producto — Categoría — Precio&#10;Ej.: Olla arrocera — Hogar — S/79"></textarea><small>Un producto por línea. Máximo 60 000 caracteres.</small></div><div class="full"><label for="businessMedia">Imágenes (JSON opcional)</label><textarea id="businessMedia" rows="5" placeholder='{"base":"https://.../","files":{"carta1":["Carta","carta.jpg"]}}'></textarea></div></div>
 <button id="saveBusiness" type="button">Guardar cambios</button><p id="saveStatus" role="status"></p><small>Los cambios se guardan en Cloudflare KV. El ID de un negocio existente no se puede cambiar.</small></div></section>
-<section class="section"><div class="section-head"><div><h2>Laboratorio de conversaciones</h2><p class="section-sub">Prueba las respuestas de Gemini sin enviar mensajes a WhatsApp.</p></div><div class="eyebrow">TEST ENVIRONMENT</div></div><form id="form"><label for="chatBusiness">Probar atención de</label><select id="chatBusiness"></select><input id="customerPhone" placeholder="Teléfono del cliente (opcional, para recuperar su anuncio de Meta)" maxlength="20"><input id="message" placeholder="Escribe un mensaje de prueba..." maxlength="2000" required><button id="send" type="submit">Enviar mensaje</button><button id="reset" type="button">Nueva conversación</button></form><div style="margin-top:24px"><h3 class="conversation-title">Conversación</h3><div id="result" class="conversation">Aquí aparecerá la conversación con Gemini.</div></div><small>Dyson Store: memoria persistente de prueba en Cloudflare KV por conversación (30 días). Las pruebas no envían WhatsApp ni notificaciones. La automatización real sigue pausada.</small></section><footer class="eyebrow" style="text-align:center;margin-top:28px">MULTIBOT · ADMIN CONSOLE</footer></main>
+<section class="section"><div class="section-head"><div><h2>Laboratorio de conversaciones</h2><p class="section-sub">Prueba las respuestas de Gemini sin enviar mensajes a WhatsApp.</p></div><div class="eyebrow">TEST ENVIRONMENT</div></div><form id="form"><label for="chatBusiness">Probar atención de</label><select id="chatBusiness"></select><input id="customerPhone" placeholder="Teléfono del cliente (opcional, para recuperar su anuncio de Meta)" maxlength="20"><input id="message" placeholder="Escribe un mensaje de prueba..." maxlength="2000"><label for="visionImage" style="display:block;margin:10px 0 6px">Foto del producto (solo Dyson Store)</label><input id="visionImage" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif"><small id="visionImageStatus">Puedes probar con una foto del producto.</small><button id="send" type="submit">Enviar mensaje</button><button id="reset" type="button">Nueva conversación</button></form><div style="margin-top:24px"><h3 class="conversation-title">Conversación</h3><div id="result" class="conversation">Aquí aparecerá la conversación con Gemini.</div></div><small>Dyson Store: memoria persistente de prueba en Cloudflare KV por conversación (30 días). Las pruebas no envían WhatsApp ni notificaciones. La automatización real sigue pausada.</small></section><footer class="eyebrow" style="text-align:center;margin-top:28px">MULTIBOT · ADMIN CONSOLE</footer></main>
   <script>
     const form = document.getElementById("form");
     const input = document.getElementById("message");
     const result = document.getElementById("result");
     const send = document.getElementById("send");
+    const visionImageInput = document.getElementById("visionImage");
+    const visionImageStatus = document.getElementById("visionImageStatus");
     const reset = document.getElementById("reset");
     const chatBusiness = document.getElementById("chatBusiness");
     const history = [];\n    let conversationId = (typeof crypto !== "undefined" && crypto.randomUUID) ? crypto.randomUUID() : ("test-" + Date.now() + "-" + Math.random().toString(36).slice(2));
@@ -1323,8 +1364,23 @@ button{border:1px solid #f4f6fa;background:#f4f6fa;color:#090c11;border-radius:1
 
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      const message = input.value.trim();
+      const selectedImage = visionImageInput.files && visionImageInput.files[0];
+      let imagePayload = null;
+      if (selectedImage) {
+        if (selectedImage.size > 6 * 1024 * 1024) { visionImageStatus.textContent = "La imagen supera 6 MB. Elige una más ligera."; return; }
+        if (!["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"].includes(selectedImage.type)) { visionImageStatus.textContent = "Formato no compatible. Usa JPG, PNG o WEBP."; return; }
+        imagePayload = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve({ mimeType: selectedImage.type, data: String(reader.result).split(",")[1] || "" });
+          reader.onerror = () => reject(new Error("No se pudo leer la imagen."));
+          reader.readAsDataURL(selectedImage);
+        });
+      }
+      const message = input.value.trim() || (imagePayload ? "Identifica el producto de esta fotografía y dime qué información tenemos en el catálogo." : "");
       if (!message) return;
+      if (chatBusiness.value !== "dyson-store" && imagePayload) { visionImageStatus.textContent = "La identificación visual está disponible solo para Dyson Store."; return; }
+      visionImageStatus.textContent = imagePayload ? "Imagen lista para analizar." : "Puedes probar con una foto del producto.";
+
       history.push({ role: "user", text: message });
       showConversation();
       input.value = "";
@@ -1333,7 +1389,7 @@ button{border:1px solid #f4f6fa;background:#f4f6fa;color:#090c11;border-radius:1
         const response = await fetch("/chat", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ businessId: chatBusiness.value || "suu-sushi", message, customerPhone: document.getElementById("customerPhone").value.trim(), history: history.slice(0, -1), conversationId, testMode: true })
+          body: JSON.stringify({ businessId: chatBusiness.value || "suu-sushi", message, image: imagePayload, customerPhone: document.getElementById("customerPhone").value.trim(), history: history.slice(0, -1), conversationId, testMode: true })
         });
         const data = await response.json();
         if (!response.ok || !data.ok) {
@@ -1352,6 +1408,7 @@ button{border:1px solid #f4f6fa;background:#f4f6fa;color:#090c11;border-radius:1
           return;
         }
         history.push({ role: "model", text: data.reply, media: Array.isArray(data.media) ? data.media : [] });
+        if (selectedImage) { visionImageInput.value = ""; visionImageStatus.textContent = "Análisis completado. Puedes elegir otra imagen."; }
         showConversation();
         if (data.notificationReason) {
           let notificationMessage = "NTFY: notificación omitida (" + data.notificationReason + ").";
