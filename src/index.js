@@ -362,9 +362,9 @@ async function sendBusinessAttentionNotification(topic, businessName, orderSumma
     "Tags": "bell"
   };
   const body = alertType === "asesor"
-    ? "SOLICITUD DE ATENCIÓN HUMANA.\\n\\n" + (orderSummary || "El cliente solicitó hablar con una persona.") + "\\n\\nEntra al chat desde WhatsApp Business y atiende al cliente. Multibot pausará las respuestas automáticas de esta conversación."
+    ? "SOLICITUD DE ATENCIÓN HUMANA.\n\n" + (orderSummary || "El cliente solicitó hablar con una persona.") + "\n\nEntra al chat desde WhatsApp Business y atiende al cliente. Multibot pausará las respuestas automáticas de esta conversación."
     : (orderSummary
-      ? "PEDIDO CONFIRMADO POR EL CLIENTE.\\n\\n" + orderSummary + "\\n\\nEl cliente confirmó este resumen. Verifica el comprobante del adelanto y continúa la gestión."
+      ? "PEDIDO CONFIRMADO POR EL CLIENTE.\n\n" + orderSummary + "\n\nEl cliente confirmó este resumen. Verifica el comprobante del adelanto y continúa la gestión."
       : "Un cliente confirmó el resumen de su pedido después de reportar el adelanto. Revisa los datos y valida el comprobante.");
   const retryableStatuses = new Set([408, 425, 429, 500, 502, 503, 504, 522, 523, 524]);
   let lastError = "No se pudo conectar con ntfy.";
@@ -895,7 +895,7 @@ async function processChatRequest(env, body) {
             notificationTopic,
             business.name,
             notificationReason === "asesor"
-              ? "Cliente: " + (normalizeYCloudPhone(body.customerPhone) || "número no disponible") + "\\nMotivo: solicitó atención humana."
+              ? "Cliente: " + (normalizeYCloudPhone(body.customerPhone) || "número no disponible") + "\nMotivo: solicitó atención humana."
               : "",
             notificationReason
           );
