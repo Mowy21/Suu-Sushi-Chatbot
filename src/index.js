@@ -349,7 +349,7 @@ async function classifyDeliveryLocationMessage(message, apiKey) {
   }
 }
 
-async function sendBusinessAttentionNotification(topic, businessName, orderSummary = "") {
+async function sendBusinessAttentionNotification(topic, businessName, orderSummary = "", alertType = "pedido") {
   if (!topic || typeof topic !== "string" || !topic.trim()) {
     return { ok: false, error: "No hay un tópico ntfy configurado para este negocio." };
   }
@@ -361,9 +361,11 @@ async function sendBusinessAttentionNotification(topic, businessName, orderSumma
     "Priority": "high",
     "Tags": "bell"
   };
-  const body = orderSummary
-    ? "PEDIDO CONFIRMADO POR EL CLIENTE.\n\n" + orderSummary + "\n\nEl cliente confirmó este resumen. Verifica el comprobante del adelanto y continúa la gestión."
-    : "Un cliente confirmó el resumen de su pedido después de reportar el adelanto. Revisa los datos y valida el comprobante.";
+  const body = alertType === "asesor"
+    ? "SOLICITUD DE ATENCIÓN HUMANA.\\n\\n" + (orderSummary || "El cliente solicitó hablar con una persona.") + "\\n\\nEntra al chat desde WhatsApp Business y atiende al cliente. Multibot pausará las respuestas automáticas de esta conversación."
+    : (orderSummary
+      ? "PEDIDO CONFIRMADO POR EL CLIENTE.\\n\\n" + orderSummary + "\\n\\nEl cliente confirmó este resumen. Verifica el comprobante del adelanto y continúa la gestión."
+      : "Un cliente confirmó el resumen de su pedido después de reportar el adelanto. Revisa los datos y valida el comprobante.");
   const retryableStatuses = new Set([408, 425, 429, 500, 502, 503, 504, 522, 523, 524]);
   let lastError = "No se pudo conectar con ntfy.";
 
@@ -880,7 +882,7 @@ async function processChatRequest(env, body) {
         // Dyson Store notifica únicamente cuando el cliente reporta que realizó el adelanto.
         // El tópico predeterminado también se usa en el envío, no solo en el campo visual del panel.
         const notificationReason = business.id === "dyson-store"
-          ? null
+          ? (isAdvisorRequest ? "asesor" : null)
           : (isAdvisorRequest ? "asesor" : (locationNotificationNeeded ? "ubicacion" : null));
         const notificationTopic = business.notificationTopic ||
           (business.id === "dyson-store" ? "dyson-alert-7k9p2x-m4v8q6-t3n5" : "");
@@ -889,9 +891,21 @@ async function processChatRequest(env, body) {
         // Las alertas NTFY también se envían desde el laboratorio de pruebas.
         // testMode solo evita respuestas de WhatsApp; no debe silenciar avisos internos.
         if (notificationReason) {
-          const notificationResult = await sendBusinessAttentionNotification(notificationTopic, business.name);
+          const notificationResult = await sendBusinessAttentionNotification(
+            notificationTopic,
+            business.name,
+            notificationReason === "asesor"
+              ? "Cliente: " + (normalizeYCloudPhone(body.customerPhone) || "número no disponible") + "\\nMotivo: solicitó atención humana."
+              : "",
+            notificationReason
+          );
           notificationSent = notificationResult.ok;
           notificationError = notificationResult.error || null;
+        }
+
+        if (isAdvisorRequest) {
+          reply = "¡Claro! Voy a derivar tu conversación con nuestro personal para que pueda ayudarte. En breve te atenderán por este medio. 💜";
+          media = [];
         }
 
         if (business.id === "dyson-store" && memoryKey) {
@@ -909,9 +923,13 @@ async function processChatRequest(env, body) {
             memory,
             summaryAwaitingConfirmation: awaitingSummaryConfirmation,
             pendingSummary,
-            handoffRequired: false,
-            handoffAt: null,
-            handoffReason: null
+            handoffRequired: isAdvisorRequest || savedConversationState?.handoffRequired === true,
+            handoffAt: isAdvisorRequest
+              ? new Date().toISOString()
+              : (savedConversationState?.handoffAt || null),
+            handoffReason: isAdvisorRequest
+              ? "solicitud_asesor"
+              : (savedConversationState?.handoffReason || null)
           };
           await env.BUSINESSES_KV.put(memoryKey, JSON.stringify(conversationState), { expirationTtl: 2592000 });
         }
@@ -924,8 +942,8 @@ async function processChatRequest(env, body) {
           notificationSent,
           notificationReason,
           notificationError,
-          handoffRequired: false,
-          handoffReason: null
+          handoffRequired: isAdvisorRequest,
+          handoffReason: isAdvisorRequest ? "solicitud_asesor" : null
         });
   } catch {
     return json({ ok: false, error: "No se pudo procesar el mensaje. Intenta nuevamente." }, 400);
@@ -975,6 +993,28 @@ export default {
         const eventKey = "ycloud:event:" + event.id;
         const existing = await env.BUSINESSES_KV.get(eventKey);
         if (!existing) {
+          if (event.type === "whatsapp.smb.message.echoes") {
+            const sentMessage = event.whatsappMessage;
+            const isDysonBusinessNumber =
+              sentMessage &&
+              String(sentMessage.wabaId || "") === "2604431649987626" &&
+              normalizeYCloudPhone(sentMessage.from) === "51916449991";
+            const customerPhone = normalizeYCloudPhone(sentMessage?.to);
+            if (isDysonBusinessNumber && customerPhone) {
+              const conversationKey = "dyson:conversation:" + customerPhone;
+              const previousState = await env.BUSINESSES_KV.get(conversationKey, "json") || {};
+              await env.BUSINESSES_KV.put(conversationKey, JSON.stringify({
+                ...previousState,
+                businessId: "dyson-store",
+                handoffRequired: true,
+                handoffAt: new Date().toISOString(),
+                handoffReason: "respuesta_personal_whatsapp",
+                handoffSource: "whatsapp_business_app"
+              }), { expirationTtl: 2592000 });
+              console.log("Dyson Store: pausa humana activada por mensaje enviado desde WhatsApp Business. Cliente:", customerPhone);
+            }
+          }
+
           const routing = event.type === "whatsapp.inbound_message.received"
             ? await identifyYCloudBusiness(env, event)
             : null;
