@@ -873,6 +873,10 @@ async function processChatRequest(env, body) {
         const locationLooksProvided = textLooksLikePlace(message) ||
           (locationWasRequested && await classifyDeliveryLocationMessage(message, env.GEMINI_API_KEY));
         const isAdvisorRequest = /\b(hablar con (?:un|una) (?:asesor|persona|humano|vendedor)|quiero (?:hablar|comunicarme) con (?:un|una) (?:asesor|persona|humano|vendedor)|(?:necesito|quiero) (?:un|una) asesor|asesor(?:a)?(?:\s+(?:humano|personal))?|atenci[oó]n personalizada|representante|persona real|agente humano|me atiende alguien|puedo hablar con alguien|comunicarme con alguien)\b/i.test(message);
+        const handoffText = String(message || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+        const replySignalsUncertainty = /no tengo (?:esa )?informacion|no cuento con (?:esa )?informacion|no puedo confirmar|no aparece en (?:el )?catalogo|no esta (?:incluido|disponible) en (?:el )?catalogo|debo consultarlo con (?:el )?equipo|necesito consultar|no puedo gestionar|no puedo procesar|no tengo acceso a esa informacion/i.test(reply);
+        const unsupportedOrderRequest = /pedido personalizado|pedido especial|pedido fuera de|fuera del catalogo|producto que no aparece|no esta en el catalogo|pedido a medida|pedido corporativo|pedido al por mayor|al por mayor|modificar mi pedido|cambiar mi pedido|pedido para (?:un )?evento/i.test(handoffText);
+        const needsHumanHandoff = isAdvisorRequest || replySignalsUncertainty || unsupportedOrderRequest;
         const paymentText = message.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
         const isPaymentReported = /\b(ya\s+(?:te\s+)?(?:pague|realice|hice|deposite|transferi|envie|mande)(?:\s+(?:el\s+)?(?:adelanto|pago|abono|deposito|transferencia))?|acabo de (?:pagar|hacer el adelanto|realizar el pago)|(?:realice|hice|deposite|transferi) el (?:adelanto|pago|abono)|(?:adelanto|pago|abono) (?:realizado|hecho|enviado)|te envie (?:el )?(?:voucher|v[o]ucher|comprobante)|adjunto (?:el )?(?:voucher|comprobante)|aqui esta (?:el )?(?:voucher|comprobante)|yape\s*[:\-]?\s*15|transferencia (?:realizada|hecha|enviada))\b/.test(paymentText);
         // Al reportar el adelanto, Gemini prepara el resumen para que el cliente lo confirme.
@@ -882,8 +886,8 @@ async function processChatRequest(env, body) {
         // Dyson Store notifica únicamente cuando el cliente reporta que realizó el adelanto.
         // El tópico predeterminado también se usa en el envío, no solo en el campo visual del panel.
         const notificationReason = business.id === "dyson-store"
-          ? (isAdvisorRequest ? "asesor" : null)
-          : (isAdvisorRequest ? "asesor" : (locationNotificationNeeded ? "ubicacion" : null));
+          ? (needsHumanHandoff ? "asesor" : null)
+          : (needsHumanHandoff ? "asesor" : (locationNotificationNeeded ? "ubicacion" : null));
         const notificationTopic = business.notificationTopic ||
           (business.id === "dyson-store" ? "dyson-alert-7k9p2x-m4v8q6-t3n5" : "");
         let notificationSent = null;
@@ -903,8 +907,8 @@ async function processChatRequest(env, body) {
           notificationError = notificationResult.error || null;
         }
 
-        if (isAdvisorRequest) {
-          reply = "¡Claro! Voy a derivar tu conversación con nuestro personal para que pueda ayudarte. En breve te atenderán por este medio. 💜";
+        if (needsHumanHandoff) {
+          reply = "Para ayudarte correctamente, voy a derivar tu consulta con nuestro personal. En breve te atenderán por este medio. 💜";
           media = [];
         }
 
@@ -923,12 +927,12 @@ async function processChatRequest(env, body) {
             memory,
             summaryAwaitingConfirmation: awaitingSummaryConfirmation,
             pendingSummary,
-            handoffRequired: isAdvisorRequest || savedConversationState?.handoffRequired === true,
-            handoffAt: isAdvisorRequest
+            handoffRequired: needsHumanHandoff || savedConversationState?.handoffRequired === true,
+            handoffAt: needsHumanHandoff
               ? new Date().toISOString()
               : (savedConversationState?.handoffAt || null),
-            handoffReason: isAdvisorRequest
-              ? "solicitud_asesor"
+            handoffReason: needsHumanHandoff
+              ? (isAdvisorRequest ? "solicitud_asesor" : "consulta_requiere_personal")
               : (savedConversationState?.handoffReason || null)
           };
           await env.BUSINESSES_KV.put(memoryKey, JSON.stringify(conversationState), { expirationTtl: 2592000 });
@@ -942,8 +946,10 @@ async function processChatRequest(env, body) {
           notificationSent,
           notificationReason,
           notificationError,
-          handoffRequired: isAdvisorRequest,
-          handoffReason: isAdvisorRequest ? "solicitud_asesor" : null
+          handoffRequired: needsHumanHandoff,
+          handoffReason: needsHumanHandoff
+            ? (isAdvisorRequest ? "solicitud_asesor" : "consulta_requiere_personal")
+            : null
         });
   } catch {
     return json({ ok: false, error: "No se pudo procesar el mensaje. Intenta nuevamente." }, 400);
